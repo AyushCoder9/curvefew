@@ -84,6 +84,13 @@ Linux in Docker on the same Mac, one watcher, a real nginx.
 
 That is about 63 microseconds a connection. An earlier version kept downloads in the filter and missed 79 of those 600, so the filter now drops them in the kernel.
 
+## Random damage
+
+Everything that reads data from strangers is fuzzed for an hour a week in GitHub Actions: TLS and SSH opening messages, packets, capture files and config files. It has found two crashes so far, and both are now permanent tests:
+
+- A Caddyfile that imports itself crashed the config reader. Found before the first release.
+- One forged packet, with a sequence number exactly half way round, crashed the watcher and the capture reader. It took 14 minutes to find. Versions 1.0.0 and 1.0.1 have it, and 1.0.2 fixes it.
+
 ## Not measured
 
 Real phones, traffic from a real company, and more than one load balancer.

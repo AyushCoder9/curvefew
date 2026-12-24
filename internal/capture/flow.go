@@ -251,8 +251,8 @@ func (s *side) push(seq uint32, data []byte, use func([]byte)) {
 			}
 			return
 		}
-		if int(-gap) < len(data) {
-			data = data[-gap:]
+		if old := int(s.next - seq); old < len(data) { // unsigned, because the lowest int32 has no opposite
+			data = data[old:]
 			use(data)
 			s.next += uint32(len(data))
 		}

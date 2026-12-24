@@ -161,6 +161,23 @@ func TestReassembly(t *testing.T) {
 	}
 }
 
+// A sequence number exactly half way round the circle has no opposite as an int32. One forged packet like
+// that used to crash the watcher. Fuzzing found it.
+func TestSequenceNumbersHalfWayRound(t *testing.T) {
+	for _, far := range []uint32{1<<31 - 1, 1 << 31, 1<<31 + 1} {
+		for _, late := range []bool{false, true} {
+			tr := NewTracker(nil, func(Seen) {})
+			tr.IP(tcp(7, flagSYN, nil), time.Now())
+			if late { // the same from the queue of early packets
+				tr.IP(tcp(8+far-5, flagACK, []byte{22, 3, 1}), time.Now())
+			}
+			tr.IP(tcp(8+far, flagACK, []byte{22, 3, 1, 0, 5, 1}), time.Now())
+			tr.IP(tcp(8, flagACK, []byte{22, 3, 1, 0, 5, 1}), time.Now())
+			tr.Close()
+		}
+	}
+}
+
 func FuzzFile(f *testing.F) {
 	for _, n := range []string{"tcp.pcap", "http3.pcap", "ssh.pcap"} {
 		b, err := os.ReadFile("testdata/" + n)
