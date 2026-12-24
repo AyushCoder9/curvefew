@@ -25,7 +25,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
       - env: { TIME: "${{ inputs.time || '1h' }}", TARGET: "${{ matrix.target }}", PACKAGE: "${{ matrix.package }}" }
-        run: go test -run xxx -fuzz "^$TARGET\$" -fuzzminimizetime 10s -fuzztime "$TIME" "$PACKAGE" | awk 'NR % 20 == 1 || !/^fuzz: elapsed/'
+        run: |
+          go test -run xxx -fuzz "^$TARGET\$" -fuzzminimizetime 10s -fuzztime "$TIME" "$PACKAGE" | awk 'NR % 20 == 1 || !/^fuzz: elapsed/'
         shell: bash
       - if: failure()
         run: tail -n +1 internal/*/testdata/fuzz/*/* | head -c 20000
