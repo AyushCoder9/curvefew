@@ -26,11 +26,11 @@ Curvefew remembers what your clients can do and replays them against **your real
 ```console
 $ curvefew rehearse nginx.conf nginx.new.conf
 
-shop.test  (nginx, 102 clients)
-5 programs would be locked out.
+shop.test  (nginx, 103 clients)
+6 programs would be locked out.
   locked out  Erlang 21       It does not speak any TLS version the server allows.
                               Smallest fix: allow TLS 1.2
-  locked out  Node 8          It does not speak any TLS version the server allows.
+  locked out  Go 1.12         It does not speak any TLS version the server allows.
                               Smallest fix: allow TLS 1.2
   ...
 ```
@@ -54,7 +54,7 @@ With Docker running, it asks the real server in a locked container. Without Dock
 |---|---|
 | **Rehearse** | nginx, HAProxy, Envoy, Caddy and OpenSSH configs, including the files they include. AWS load balancer policies as predictions |
 | **Catch quiet losses** | A change that weakens clients is blocked too, even when everyone still connects |
-| **Know your clients** | From one log line, a Wireshark capture, or a Linux watcher that decrypts nothing. Or start with 149 recorded programs |
+| **Know your clients** | From one log line, a Wireshark capture, or a Linux watcher that decrypts nothing. Or start with 150 recorded programs |
 | **Guard pull requests** | A GitHub check that comments with the result. Exceptions need a reason and an end date |
 | **Tighten** | Finds the strictest settings that lose nobody, and the settings nobody needs |
 | **Test live** | Gives each client one try on the new settings through HAProxy, sends it back if that fails, and closes itself when failures are more common than normal |
@@ -85,7 +85,7 @@ Each number comes from a test in this repository, and the misses are published.
 | Check | Result |
 |---|---|
 | Predictions against real nginx, HAProxy, Envoy, Caddy and OpenSSH, with random settings and clients | **0 wrong in 388,800** |
-| Predictions against 103 real program versions over TLS, seven rules | 719 of 721 |
+| Predictions against 104 real program versions over TLS, seven rules | 726 of 728 |
 | Predictions against 47 real SSH programs, six rules, down to the exact key exchange | 288 of 288 |
 | The six silent post-quantum losses from [*Nothing Breaks*](https://arxiv.org/abs/2609.07849) | All caught |
 | Live test with 24 clients that each open many connections at once | No client failed twice, in 20 runs |

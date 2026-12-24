@@ -80,7 +80,7 @@ export default function Page() {
             connections. The current rules made no mistakes in them.
           </li>
           <li>
-            They were also compared with 103 real programs under seven rules. They matched 719 of 721 times. In both
+            They were also compared with 104 real programs under seven rules. They matched 726 of 728 times. In both
             misses, GnuTLS refused a post-quantum certificate that it says it supports. For 47 SSH programs under six
             rules, all 288 matched, including the exact key exchange.
           </li>

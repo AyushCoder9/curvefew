@@ -23,13 +23,13 @@ Repeat it with `make real`.
 
 ## Fast rules against real programs
 
-103 program versions, each really connecting to nginx under seven settings. 719 of 721 predictions were right.
+104 program versions, each really connecting to nginx under seven settings. 726 of 728 predictions were right.
 
 | Miss | Why |
 |---|---|
 | GnuTLS from Alpine 3.20 and 3.23, with a post-quantum certificate | The program says it accepts that signature, then refuses the certificate. The server's side was right |
 
-No result: curl 7.55.0 and 8.0.1 (no image), Go 1.12, Bun 1.0.36 and 1.1.45, OpenSSL on Alpine 3.9 (could not be recorded).
+No result: curl 7.55.0 and 8.0.1 (no image), Bun 1.0.36 and 1.1.45, OpenSSL on Alpine 3.9 (could not be recorded).
 
 Repeat it with `python3 lab/run.py --again`, then `go run lab/tools/import.go`.
 
@@ -37,9 +37,11 @@ Repeat it with `python3 lab/run.py --again`, then `go run lab/tools/import.go`.
 
 Repeat it with `python3 lab/ssh.py --again`. Both labs also run every week in GitHub Actions.
 
+The whole lab was then run again from scratch on GitHub's servers, on x86 instead of ARM. Every program gave the same result as on the Mac. That run also recorded Go 1.12, which the Mac couldn't.
+
 ## Quiet losses
 
-The four TLS cases from [*Nothing Breaks*](https://arxiv.org/abs/2609.07849), against 102 programs. Nobody is locked out in any of them, and nginx accepts every file.
+The four TLS cases from [*Nothing Breaks*](https://arxiv.org/abs/2609.07849), against 103 programs. Nobody is locked out in any of them, and nginx accepts every file.
 
 | Change | Programs that lose post-quantum protection | Caught |
 |---|---|---|
