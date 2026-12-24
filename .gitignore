@@ -1,0 +1,21 @@
+node_modules/
+.next/
+dist/
+coverage/
+*.tsbuildinfo
+playwright-report/
+test-results/
+.env
+.env.*
+!.env.example
+.DS_Store
+.vercel/
+__pycache__/
+.venv/
+/curvefew
+*.test
+*.prof
+# Personal notes, never committed
+docs/private/
+# Knowledge graph, rebuilt locally
+graphify-out/

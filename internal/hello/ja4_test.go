@@ -1,0 +1,23 @@
+package hello
+
+import "testing"
+
+// The worked example from the JA4 specification.
+func TestJA4(t *testing.T) {
+	s := &Shape{Version: 0x0303, HasExts: true, Ciphers: []uint16{0x0a0a, 0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014, 0x009c, 0x009d, 0x002f, 0x0035}}
+	for _, k := range []uint16{0x0a0a, 0x001b, 0x0000, 0x0033, 0x0010, 0x4469, 0x0017, 0x002d, 0x000d, 0x0005, 0x0023, 0x0012, 0x002b, 0xff01, 0x000b, 0x000a, 0x0015} {
+		e := Ext{Type: k}
+		switch k {
+		case extALPN:
+			e.Names = []string{"h2", "http/1.1"}
+		case extVersions:
+			e.List = []uint16{0x0a0a, 0x0304, 0x0303}
+		case extSignatures:
+			e.List = []uint16{0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601}
+		}
+		s.Exts = append(s.Exts, e)
+	}
+	if got, want := s.JA4(), "t13d1516h2_8daaf6152771_e5627efa2ab1"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}

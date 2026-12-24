@@ -1,0 +1,7 @@
+web/public/
+web/src/data/
+lab/results/
+internal/clients/clients.json
+docs/private/
+dist/
+

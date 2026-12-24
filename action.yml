@@ -1,0 +1,40 @@
+name: Curvefew
+description: Block TLS changes that would lock clients out or quietly weaken them
+branding: { icon: bell, color: yellow }
+inputs:
+  directory: { description: Folder with curvefew.yml, default: "." }
+  base: { description: Commit to compare with. Leave empty for the pull request's base, default: "" }
+  rules-only: { description: Predict without starting the real server, default: "false" }
+  comment: { description: Post the result on the pull request. Needs pull-requests write, default: "false" }
+  project: { description: Dashboard project number to send the result to. Needs id-token write, default: "" }
+  record: { description: Also write a signed record to this file, default: "" }
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+    - name: Build Curvefew
+      shell: bash
+      env: { SOURCE: "${{ github.action_path }}" }
+      run: cd "$SOURCE" && go build -trimpath -o "$RUNNER_TEMP/curvefew" ./cmd/curvefew
+    - name: Rehearse the change
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      env:
+        BASE: ${{ inputs.base || github.event.pull_request.base.sha || github.event.before }}
+        RULES_ONLY: ${{ inputs.rules-only }}
+        RECORD: ${{ inputs.record }}
+        PROJECT: ${{ inputs.project }}
+      run: |
+        "$RUNNER_TEMP/curvefew" check --base "$BASE" --rules-only="$RULES_ONLY" --sign "$RECORD" --project "$PROJECT" --comment "$RUNNER_TEMP/curvefew.md"
+    - name: Comment on the pull request
+      if: always() && inputs.comment == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        [ -s "$RUNNER_TEMP/curvefew.md" ] || exit 0
+        gh pr comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --edit-last --create-if-none --body-file "$RUNNER_TEMP/curvefew.md"

@@ -1,0 +1,18 @@
+name: Dashboard link
+# Run by hand to check that a repository can send a result to its own dashboard project, without a stored secret.
+on:
+  workflow_dispatch:
+    inputs:
+      project: { description: Project number from the dashboard's settings, required: true }
+permissions: { contents: read, id-token: write }
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: ./.github/make-example.sh example
+      - uses: ./
+        continue-on-error: true
+        with: { directory: example, base: main, rules-only: true, project: "${{ inputs.project }}" }

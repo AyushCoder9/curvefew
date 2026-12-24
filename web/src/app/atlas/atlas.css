@@ -1,0 +1,73 @@
+.atlas .scroll {
+  overflow-x: auto;
+  margin-top: 26px;
+}
+.atlas table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 980px;
+  font-size: 15px;
+}
+.atlas caption {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.atlas th,
+.atlas td {
+  text-align: left;
+  font-weight: 400;
+  padding: 9px 12px 9px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: bottom;
+}
+.atlas tbody th {
+  font-weight: 600;
+  white-space: nowrap;
+  position: sticky;
+  left: 0;
+  background: var(--fog);
+}
+.atlas thead {
+  font-size: 14.5px;
+  color: var(--soft);
+}
+.atlas thead button {
+  background: none;
+  border: 1px solid #8fa7a5;
+  border-radius: 4px;
+  padding: 8px 9px;
+  line-height: 1.15;
+  cursor: pointer;
+  text-align: left;
+}
+.atlas thead button[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.atlas td[data-kind="none"] {
+  color: var(--brick);
+}
+.atlas td[data-kind="some"] {
+  font-weight: 600;
+}
+.atlas td[data-kind="all"] {
+  color: #10705f;
+}
+.atlas td[data-on="true"] {
+  background: #f3f7f5;
+}
+.atlas .pick {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.atlas select {
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid #8fa7a5;
+  border-radius: 4px;
+  padding: 9px 10px;
+}

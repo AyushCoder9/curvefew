@@ -1,0 +1,75 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - run: test -z "$(gofmt -l cmd internal wasm)"
+      - run: go vet ./cmd/... ./internal/...
+      - run: go test -race ./cmd/... ./internal/...
+      - run: GOOS=js GOARCH=wasm go build -o /dev/null ./wasm
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./cmd/... ./internal/...
+  blocks-a-bad-change:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Make a repository with a bad change
+        run: ./.github/make-example.sh example
+      - id: check
+        uses: ./
+        continue-on-error: true
+        with: { directory: example, base: main }
+      - name: It must have been blocked
+        env: { OUTCOME: "${{ steps.check.outcome }}" }
+        run: test "$OUTCOME" = failure && grep -q "Allow TLS 1.2" "$RUNNER_TEMP/curvefew.md"
+  website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: web } }
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env: { POSTGRES_PASSWORD: localonly }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env:
+      DATABASE_OWNER_URL: postgres://postgres:localonly@127.0.0.1:5432/postgres
+      APP_PASSWORD: only_for_this_test_run_00
+      DATABASE_URL: postgres://curvefew_app:only_for_this_test_run_00@127.0.0.1:5432/postgres
+      SITE_URL: http://localhost:4310
+      SITE_SECRET: only-for-this-test-run
+      CRON_SECRET: only-for-this-test-run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: web/package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: node db/migrate.mjs && node db/migrate.mjs
+      - run: npx next start -p 4310 > /tmp/site.log 2>&1 &
+      - run: timeout 30 bash -c 'until curl -s -o /dev/null http://localhost:4310/dashboard; do sleep 0.5; done'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: Walk through the whole site
+        run: |
+          (cd .. && go build -o "$RUNNER_TEMP/curvefew" ./cmd/curvefew)
+          CURVEFEW="$RUNNER_TEMP/curvefew" CHROME="$(command -v google-chrome)" pnpm test:journey || { tail -30 /tmp/site.log; exit 1; }
+      # Last, because it uses up the allowed sign-in tries on purpose.
+      - name: Try to break into the dashboard
+        run: pnpm test:server || { tail -30 /tmp/site.log; exit 1; }
