@@ -50,6 +50,10 @@ jobs:
       SITE_URL: http://localhost:4310
       SITE_SECRET: only-for-this-test-run
       CRON_SECRET: only-for-this-test-run
+      GITHUB_CLIENT_ID: test
+      GITHUB_CLIENT_SECRET: test
+      GITHUB_URL: http://127.0.0.1:4399
+      GITHUB_API: http://127.0.0.1:4399
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }

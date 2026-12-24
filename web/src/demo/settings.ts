@@ -45,3 +45,34 @@ server {
 `,
   },
 ];
+
+export const SSH_TODAY = `Port 22
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_rsa_key
+
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256
+Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes256-ctr,aes128-ctr
+PermitRootLogin no
+`;
+const kex = (list: string) => SSH_TODAY.replace(/KexAlgorithms .*/, `KexAlgorithms ${list}`);
+export const SSH_RECIPES: { name: string; text: string }[] = [
+  {
+    name: "Copy an old hardening guide",
+    text: kex("curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256"),
+  },
+  {
+    name: "Drop NTRU Prime",
+    text: kex("mlkem768x25519-sha256,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256"),
+  },
+  {
+    name: "Drop ML-KEM",
+    text: kex(
+      "sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256",
+    ),
+  },
+  {
+    name: "Post-quantum only",
+    text: kex("mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com"),
+  },
+  { name: "Ed25519 host key only", text: SSH_TODAY.replace("HostKey /etc/ssh/ssh_host_rsa_key\n", "") },
+];

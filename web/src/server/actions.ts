@@ -24,7 +24,11 @@ async function change(
   if (!z.uuid().safeParse(project).success) return { error: "That project doesn’t exist." };
   const said = await asPerson(await token(), project, async (db, me) => {
     if (need.owner && me.role !== "owner") return { error: "Only an owner can do this." };
-    if (need.fresh && Date.now() - me.confirmed.getTime() > FRESH) return { confirm: true };
+    if (need.fresh && Date.now() - me.confirmed.getTime() > FRESH) {
+      const { rowCount } = await db.query("select from auth.passkey where person = $1", [me.person]);
+      if (!rowCount) return { error: "This needs a passkey. Add one under “People” in Settings, then try again." };
+      return { confirm: true };
+    }
     return work(db, me);
   });
   revalidatePath(`/dashboard/${project}`, "layout");
@@ -65,6 +69,58 @@ export const stopCurfew = async (_: Said, form: FormData) =>
       [id.data],
     );
     if (rowCount) await db.query("select note('pressed stop on a curfew window')");
+    return null;
+  });
+
+const day = z.iso.date();
+const MONTHS_AHEAD = 13;
+/** Plans a window, or marks days without any. A plan is a note for people. Only the command line opens a window. */
+export const plan = async (_: Said, form: FormData) =>
+  change(form, {}, async (db, me) => {
+    const kind = form.get("kind") === "freeze" ? "freeze" : "window";
+    const note = z.string().trim().min(1).max(120).safeParse(form.get("note"));
+    const from = day.safeParse(form.get("from"));
+    if (!note.success || !from.success) return { error: "Fill in the date and what it is about." };
+    let [starts, ends] = [new Date(`${from.data}T00:00:00Z`), new Date(`${from.data}T00:00:00Z`)];
+    if (kind === "window") {
+      const at = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(form.get("at") ?? ""));
+      const minutes = Number(form.get("minutes"));
+      if (!at || !(minutes >= 1 && minutes <= 1440)) return { error: "Give a start time and a length up to 24 hours." };
+      starts = new Date(starts.getTime() + (Number(at[1]) * 60 + Number(at[2])) * 60_000);
+      ends = new Date(starts.getTime() + minutes * 60_000);
+    } else {
+      const to = day.safeParse(form.get("to") || from.data);
+      if (!to.success || to.data < from.data) return { error: "The last day must not be before the first." };
+      ends = new Date(Date.parse(`${to.data}T00:00:00Z`) + 864e5);
+    }
+    if (ends.getTime() < Date.now()) return { error: "That is in the past." };
+    if (ends.getTime() > Date.now() + MONTHS_AHEAD * 31 * 864e5) return { error: "Plan at most a year ahead." };
+    if (kind === "window") {
+      const clash = await db.query<{ note: string }>(
+        "select note from calendar where project = $1 and kind = 'freeze' and starts < $3 and ends > $2 limit 1",
+        [me.project, starts, ends],
+      );
+      if (clash.rows[0]) return { error: `That falls in a freeze: ${clash.rows[0].note}.` };
+    }
+    const { rowCount } = await db.query(
+      `insert into calendar (org, project, kind, starts, ends, note) select $1,$2,$3,$4,$5,$6
+       where (select count(*) from calendar where project = $2) < 200`,
+      [me.org, me.project, kind, starts, ends, note.data],
+    );
+    if (!rowCount) return { error: "The calendar is full. Remove something first." };
+    await db.query("select note($1)", [`planned a ${kind}: ${note.data}`]);
+    return { show: "Added" };
+  });
+
+export const unplan = async (_: Said, form: FormData) =>
+  change(form, {}, async (db, me) => {
+    const id = z.uuid().safeParse(form.get("entry"));
+    if (!id.success) return { error: "That entry doesn’t exist." };
+    const { rows } = await db.query<{ kind: string; note: string }>(
+      "delete from calendar where id = $1 and project = $2 returning kind, note",
+      [id.data, me.project],
+    );
+    if (rows[0]) await db.query("select note($1)", [`removed a ${rows[0].kind} from the calendar: ${rows[0].note}`]);
     return null;
   });
 

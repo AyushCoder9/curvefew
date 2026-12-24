@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime/debug"
+	"strings"
 	"syscall"
 )
 
@@ -42,6 +44,12 @@ var commands = []command{
 
 // errFound means the command worked and the answer is bad news.
 var errFound = errors.New("")
+
+func init() { // "go install ...@v1.2.3" sets no flag, but Go remembers the version
+	if b, ok := debug.ReadBuildInfo(); ok && version == "dev" && strings.HasPrefix(b.Main.Version, "v") && !strings.HasPrefix(b.Main.Version, "v0.0.0-") {
+		version = b.Main.Version
+	}
+}
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Curvefew helps you retire old encryption without locking anyone out.")

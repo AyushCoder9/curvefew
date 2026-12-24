@@ -56,9 +56,9 @@ async function screen(s: Source, at: string[], base: string, isSample: boolean):
       return r && <RehearsalScreen r={r} base={base} />;
     }
     case "curfews":
-      return <CurfewsScreen list={await s.curfews()} project={project} sample={isSample} />;
+      return <CurfewsScreen list={await s.curfews()} plans={await s.calendar()} project={project} sample={isSample} />;
     case "unknowns":
-      return <UnknownsScreen list={await s.surprises()} />;
+      return <UnknownsScreen list={await s.surprises()} days={(await s.town()).days} />;
     case "proof":
       return <ProofScreen list={await s.proofs()} project={project} sample={isSample} />;
     case "settings":

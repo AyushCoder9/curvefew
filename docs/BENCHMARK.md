@@ -1,6 +1,6 @@
 # Benchmark
 
-Run on one Mac on 24 December 2026, with nginx 1.31.11, HAProxy 3.3.20, Envoy 1.40.2 and Go 1.27.5. The misses are listed too.
+Run on one Mac on 24 December 2026, with nginx 1.31.11, HAProxy 3.3.20, Envoy 1.40.2, Caddy 2.11.9, OpenSSH 10.3 and Go 1.27.5. The misses are listed too.
 
 ## Fast rules against real servers
 
@@ -12,8 +12,12 @@ Each run makes random settings and random clients, asks the real server, and com
 | nginx, through the cleaned file Curvefew writes | 72,000 | 0 | 0 |
 | HAProxy | 72,000 | 0 | 0 |
 | Envoy | 72,000 | 0 | 0 |
+| Caddy | 72,000 | 0 | 0 |
+| OpenSSH | 28,800 | 0 | 0 |
 
-These are three runs of the current code. Earlier code was wrong at times. The last case was found on the same day: Chrome had started to send a list of trusted authorities, Curvefew rebuilt it as empty bytes, and Envoy refused about 1% of connections that it would have accepted from the real Chrome. Random settings can miss a rule that nobody thought to vary, so zero here isn't proof of zero everywhere.
+These are three runs of the current code. Earlier code was wrong at times, and these runs are how it was found. Two cases from the same day: the first Caddy run had the right verdicts but the wrong cipher in 528 of 24,000, because Go puts ChaCha20 first unless the client's first cipher is AES-GCM. And Chrome had started to send a list of trusted authorities, Curvefew rebuilt it as empty bytes, and Envoy refused about 1% of connections that it would have accepted from the real Chrome. Random settings can miss a rule that nobody thought to vary, so zero here isn't proof of zero everywhere.
+
+AWS load balancer policies are predicted from AWS's published lists and were never compared with a real load balancer.
 
 Repeat it with `make real`.
 
@@ -29,6 +33,10 @@ No result: curl 7.55.0 and 8.0.1 (no image), Go 1.12, Bun 1.0.36 and 1.1.45, Ope
 
 Repeat it with `python3 lab/run.py --again`, then `go run lab/tools/import.go`.
 
+47 SSH programs, each really connecting to OpenSSH 10.3 under six settings. The server's log says what they agreed on. All 288 predictions were right, including the exact key exchange. (48 were run. PuTTY 0.81 came in two of the images and counts once.) No result: Paramiko 2.4.2, which fails with the library versions available today.
+
+Repeat it with `python3 lab/ssh.py --again`. Both labs also run every week in GitHub Actions.
+
 ## Quiet losses
 
 The four TLS cases from [*Nothing Breaks*](https://arxiv.org/abs/2609.07849), against 102 programs. Nobody is locked out in any of them, and nginx accepts every file.
@@ -40,7 +48,18 @@ The four TLS cases from [*Nothing Breaks*](https://arxiv.org/abs/2609.07849), ag
 | Pure ML-KEM instead of the hybrid | 32 | Yes |
 | The default site on the port decides | 32 | Yes, on both sites |
 
-I rebuilt two of these from the paper's description, because the part I read doesn't print the exact files. Its two SSH cases aren't covered.
+I rebuilt two of these from the paper's description, because it doesn't print the exact files.
+
+The SSH cases, against 47 programs:
+
+| Change | Programs that lose post-quantum protection | Caught |
+|---|---|---|
+| Hybrids removed from `sshd_config` | 14 | Yes |
+| The same, by a new drop-in file while `sshd_config` stays as it is | 14 | Yes |
+| Only ML-KEM removed | 2 | Yes |
+| Only NTRU Prime removed | 7 | Yes |
+
+The last two are the paper's point that no single test client is enough: each change hurts programs that the other one doesn't.
 
 ## The live gate
 

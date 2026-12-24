@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	mrand "math/rand"
 	"slices"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/AyushCoder9/curvefew/internal/report"
 	"github.com/AyushCoder9/curvefew/internal/ring"
 	"github.com/AyushCoder9/curvefew/internal/rules"
+	"github.com/AyushCoder9/curvefew/internal/ssh"
 	"github.com/AyushCoder9/curvefew/internal/verdict"
 )
 
@@ -213,4 +215,22 @@ func damage([]byte) (any, error) {
 		}
 	}
 	return map[string]any{"total": total, "refused": refused, "read": read, "sample": sample}, nil
+}
+
+// overSSH rehearses an sshd_config.
+func overSSH(in []byte) (any, error) {
+	var q request
+	if err := json.Unmarshal(in, &q); err != nil {
+		return nil, err
+	}
+	b, err := ssh.Read(q.Before, "", nil)
+	if err != nil {
+		return nil, fmt.Errorf("Today's file: %w", err)
+	}
+	a, err := ssh.Read(q.After, "", nil)
+	if err != nil {
+		return nil, fmt.Errorf("Tomorrow's file: %w", err)
+	}
+	r := report.BuildSSH("SSH on port "+a.Port, "OpenSSH 10.3", report.SSHLab(), *b, *a, nil, nil)
+	return map[string]any{"report": r, "comment": report.Markdown([]report.Report{r}), "unused": nil}, nil
 }

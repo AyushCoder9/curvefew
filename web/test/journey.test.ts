@@ -87,6 +87,22 @@ test("join, connect a machine, share, invite, recover and leave", async () => {
   await file.saveAs(join(home, "record.json"));
   assert.match(cli("verify", "record.json", "--settings", "new.conf"), /Both signatures hold/);
 
+  await a.goto(`${base}/curfews`);
+  const soon = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+  const freeze = a.locator("form", { hasText: "Add a freeze" });
+  await freeze.getByLabel("First day").fill(soon);
+  await freeze.getByLabel("Why").fill("Big sale");
+  await click(a, "Add a freeze");
+  await a.locator(".lines b", { hasText: "Big sale" }).waitFor();
+  const planned = a.locator("form", { hasText: "Plan a window" });
+  await planned.getByLabel("Day").fill(soon);
+  await planned.getByLabel("Start time").fill("10:00");
+  await planned.getByLabel("What it tests").fill("TLS 1.3 only");
+  await click(a, "Plan a window");
+  await a.getByText("That falls in a freeze: Big sale.").waitFor();
+  await click(a, "Remove");
+  await a.locator(".lines b", { hasText: "Big sale" }).waitFor({ state: "detached" });
+
   await a.goto(`${base}/settings`);
   await click(a, "Make an invitation link");
   const link = await a.locator("output.codebox").innerText();
@@ -108,7 +124,7 @@ test("join, connect a machine, share, invite, recover and leave", async () => {
   await a.goto(base);
   assert.equal(a.url(), `${SITE}/dashboard`, "recovering signs the old session out");
 
-  await click(a, "Sign in");
+  await click(a, "Sign in with a passkey");
   await a.waitForURL(project);
   await a.goto(`${base}/settings`);
   const n = await signs();
@@ -134,6 +150,10 @@ test("every demo station works", async () => {
   await at("rehearse");
   await click(p, "Ask a real server");
   await p.getByText("52 of 52 answers match.").waitFor({ timeout: 60_000 });
+  await p.getByLabel("SSH (OpenSSH)").check();
+  await p.getByRole("heading", { name: /quietly lose post-quantum/ }).waitFor();
+  await click(p, "Ed25519 host key only");
+  await p.getByRole("heading", { name: /would be locked out/ }).waitFor();
   await at("quiet-loss");
   await p.locator(".pull pre button").click();
   await p.getByRole("button", { name: "Merge blocked" }).waitFor();

@@ -157,7 +157,8 @@ func (r *Reader) Write(p []byte) error {
 	if r.Finished {
 		return nil
 	}
-	if len(r.buf)+len(p) > 4*MaxHello {
+	// One packet can carry the end of the handshake and a lot of data after it, so cut and don't refuse.
+	if p = p[:min(len(p), MaxHello-len(r.buf))]; len(p) == 0 {
 		return ErrNotHello
 	}
 	r.buf = append(r.buf, p...)

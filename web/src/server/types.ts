@@ -44,6 +44,7 @@ export type Curfew = {
   stopAsked: boolean;
   silent: boolean;
 };
+export type Planned = { id: string; kind: "window" | "freeze"; starts: string; ends: string; note: string };
 export type Proof = { id: string; name: string; digest: string; key: string; at: string };
 export type Settings = {
   repository: string | null;
@@ -64,6 +65,8 @@ export type Source = {
   rehearsals(): Promise<RehearsalRow[]>;
   rehearsal(id: string): Promise<Rehearsal | null>;
   curfews(): Promise<Curfew[]>;
+  /** What is planned from today on, and freezes that are running. */
+  calendar(): Promise<Planned[]>;
   proofs(): Promise<Proof[]>;
   settings(): Promise<Settings>;
 };

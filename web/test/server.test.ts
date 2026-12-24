@@ -1,6 +1,7 @@
 // Runs against a real Postgres and a running site. See the "test:server" script.
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, type KeyObject, randomBytes, randomUUID, sign } from "node:crypto";
+import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import pg from "pg";
 
@@ -20,6 +21,7 @@ const TABLES = [
   "rehearsal",
   "proof",
   "curfew",
+  "calendar",
   "audit",
 ];
 
@@ -128,6 +130,10 @@ before(async () => {
       t.project,
       "0".repeat(64),
     ]);
+    await owner.query(
+      "insert into calendar (org, project, kind, starts, ends, note) values ($1,$2,'window', now() + interval '1 day', now() + interval '2 days', 'x')",
+      [t.org, t.project],
+    );
     await owner.query("insert into invite values ($1,$2,$3, now() + interval '1 day')", [
       randomBytes(32),
       t.org,
@@ -151,6 +157,44 @@ const curfew = (id: string) => ({
   failed: 0,
   bet: 1,
 });
+/** Stands in for GitHub. The site is started with GITHUB_URL and GITHUB_API pointing here. */
+const hub = { user: { id: 0, login: "x", name: "" } as Record<string, unknown>, challenge: "", asked: [] as string[] };
+const github = createServer(async (q, r) => {
+  let body = "";
+  for await (const c of q) body += c;
+  hub.asked.push(`${q.method} ${q.url}`);
+  r.setHeader("content-type", "application/json");
+  if (q.url === "/login/oauth/access_token") {
+    const b = JSON.parse(body);
+    const good = b.code === "good" && b.client_secret && sha(b.code_verifier).toString("base64url") === hub.challenge;
+    r.end(JSON.stringify(good ? { access_token: "gho_test" } : { error: "bad_verification_code" }));
+  } else r.end(JSON.stringify(q.headers.authorization === "Bearer gho_test" ? hub.user : {}));
+});
+before(() => new Promise<void>((done) => github.listen(Number(process.env.GITHUB_PORT ?? 4399), "127.0.0.1", done)));
+after(() => github.close());
+const cookies = (r: Response) =>
+  r.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0] ?? "")
+    .filter((c) => !c.endsWith("="))
+    .join("; ");
+const say = (step: string, body: object, cookie = "") =>
+  fetch(`${SITE}/api/auth/${step}`, { method: "POST", headers: { origin: SITE, cookie }, body: JSON.stringify(body) });
+async function throughGithub(
+  user: Record<string, unknown>,
+  c: { code?: string; state?: string; cookie?: string; invite?: string } = {},
+) {
+  hub.user = user;
+  const start = await say("github", c.invite ? { invite: c.invite } : {});
+  const to = new URL((await start.json()).url);
+  hub.challenge = to.searchParams.get("code_challenge") ?? "";
+  const q = new URLSearchParams({ code: c.code ?? "good", state: c.state ?? to.searchParams.get("state") ?? "" });
+  const cookie = c.cookie ?? cookies(start);
+  const url = `${SITE}/api/github/back?${q}`;
+  const back = await fetch(url, { redirect: "manual", headers: { cookie } });
+  return { to, back, cookie: cookies(back), again: () => fetch(url, { redirect: "manual", headers: { cookie } }) };
+}
+
 after(async () => {
   await owner.query("delete from org where id = any($1)", [[a.org, b.org]]);
   await owner.query("delete from auth.person where id = any($1)", [[a.person, b.person]]);
@@ -438,6 +482,98 @@ test("changing the history shows", async () => {
   assert.equal(await ok(), true);
   await owner.query("delete from audit where org = $1 and n = $2", [a.org, rows[0].n]);
   assert.equal(await ok(), false);
+});
+
+test("GitHub sign-in makes one person, and a second visit finds them again", async () => {
+  const user = { id: 990001, login: "octo", name: "Octo <b>Cat</b> 🐙" };
+  const one = await throughGithub(user);
+  assert.equal(one.to.searchParams.get("scope"), null, "no permissions are asked for");
+  assert.equal(one.back.headers.get("location"), `${SITE}/dashboard`);
+  assert.match(one.cookie, /__Host-curvefew=/);
+  assert.ok(
+    hub.asked.some((x) => x.startsWith("DELETE /applications/")),
+    "the token is given back",
+  );
+  const made = await owner.query(
+    "select p.id, p.name from auth.github g join auth.person p on p.id = g.person where g.id = 990001",
+  );
+  assert.equal(made.rows[0].name, "Octo bCatb");
+  await throughGithub(user);
+  assert.equal((await owner.query("select count(*)::int n from auth.github where id = 990001")).rows[0].n, 1);
+  assert.match((await one.again()).headers.get("location") ?? "", /problem=late/, "the same answer works once");
+
+  // Signing in with GitHub alone never unlocks a risky change or a new passkey later on.
+  const id = made.rows[0].id;
+  const s = await owner.query("select confirmed < now() - interval '1 year' old from auth.session where person = $1", [
+    id,
+  ]);
+  assert.ok(s.rows.length === 2 && s.rows.every((r) => r.old));
+  assert.equal((await say("add", {}, one.cookie)).status, 200, "right after signing in, a first passkey can be added");
+  await owner.query("update auth.session set expires = expires - interval '10 minutes' where person = $1", [id]);
+  assert.equal((await say("add", {}, one.cookie)).status, 400);
+  await owner.query("insert into auth.passkey values ('p-990001', $1, 'x')", [id]);
+  assert.deepEqual(await (await say("add", {}, one.cookie)).json(), { confirm: true }, "the old passkey is asked for");
+  await owner.query("delete from org where id in (select org from member where person = $1)", [id]);
+  await owner.query("delete from auth.person where id = $1", [id]);
+  assert.equal((await owner.query("select count(*)::int n from auth.github where id = 990001")).rows[0].n, 0);
+});
+
+test("GitHub sign-in refuses forged, foreign and broken answers", async () => {
+  const user = { id: 990002, login: "mallory" };
+  const other = await say("github", {}); // a sign-in started in another browser
+  for (const [c, problem] of [
+    [{ state: "made-up" }, "late"],
+    [{ cookie: "" }, "late"],
+    [{ cookie: cookies(other) }, "late"],
+    [{ code: "bad" }, "github"],
+    [{ invite: "not-an-invitation" }, "invite"],
+  ] as const) {
+    const r = await throughGithub(user, c);
+    assert.equal(r.back.headers.get("location"), `${SITE}/dashboard?problem=${problem}`);
+    assert.doesNotMatch(r.cookie, /__Host-curvefew=/);
+  }
+  for (const id of ["990002", null, 1.5, {}]) {
+    const r = await throughGithub({ id, login: "x" });
+    assert.match(r.back.headers.get("location") ?? "", /problem=github/);
+  }
+  assert.equal((await owner.query("select count(*)::int n from auth.github")).rows[0].n, 0);
+  assert.equal((await fetch(`${SITE}/dashboard?problem=<script>`)).status, 200);
+});
+
+test("a freeze in the calendar closes a window, unless the person at the gate insists", async () => {
+  const now = curfew(randomUUID());
+  const ask = async (more = {}) => (await signed(a.keys, "curfews", { ...now, ...more })).json();
+  assert.deepEqual(await ask(), { stop: false });
+  const freeze = (t: Team, note: string) =>
+    owner.query(
+      "insert into calendar (org, project, kind, starts, ends, note) values ($1,$2,'freeze', now() - interval '1 hour', now() + interval '1 hour', $3)",
+      [t.org, t.project, note],
+    );
+  await freeze(b, "not mine");
+  assert.deepEqual(await ask(), { stop: false }, "another company's freeze means nothing");
+  await freeze(a, "Sale\u001b[31m day");
+  assert.deepEqual(await ask(), { stop: true, why: "the dashboard has a freeze: Sale??31m day" });
+  assert.deepEqual(await ask({ anyway: true }), { stop: false });
+});
+
+test("SSH clients are stored, and only with plain algorithm names", async () => {
+  const ssh = {
+    software: "OpenSSH_9.6p1",
+    kex: ["curve25519-sha256"],
+    hostKeys: ["ssh-ed25519"],
+    ciphers: ["aes256-ctr"],
+    macs: ["hmac-sha1"],
+  };
+  const send = (batch: number, s: object) =>
+    signed(a.keys, "sightings", {
+      batch,
+      rows: [{ ...row("99112233445566aa"), name: "OpenSSH 9.6p1", shape: { ssh: s } }],
+    });
+  const later = Date.now() * 2;
+  assert.equal((await send(later, { ...ssh, kex: ["<script>"] })).status, 400);
+  assert.equal((await send(later, { ...ssh, address: "10.0.0.1" })).status, 400);
+  assert.equal((await send(later, ssh)).status, 200);
+  assert.match(await (await page(a, `/dashboard/${a.project}/clients/99112233445566aa`)).text(), /curve25519-sha256/);
 });
 
 test("sign-in steps refuse other sites, old steps and too many tries", async () => {

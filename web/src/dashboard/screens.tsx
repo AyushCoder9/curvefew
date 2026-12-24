@@ -5,11 +5,23 @@ import {
   invite,
   newProject,
   pairWatcher,
+  plan,
   revokeWatcher,
   saveProject,
   stopCurfew,
+  unplan,
 } from "@/server/actions";
-import type { Curfew, OneClient, Proof, Rehearsal, RehearsalRow, Settings, Surprise, Town } from "@/server/types";
+import type {
+  Curfew,
+  OneClient,
+  Planned,
+  Proof,
+  Rehearsal,
+  RehearsalRow,
+  Settings,
+  Surprise,
+  Town,
+} from "@/server/types";
 import { Scroll } from "@/ui/Scroll";
 import { Act, AddPasskey, Live } from "./Act";
 
@@ -273,7 +285,82 @@ export function RehearsalScreen({ r, base }: { r: Rehearsal; base: string }) {
   );
 }
 
-export function CurfewsScreen({ list, project, sample }: { list: Curfew[]; project: string; sample: boolean }) {
+function Plans({ plans, project, sample }: { plans: Planned[]; project: string; sample: boolean }) {
+  const last = (iso: string) => new Date(Date.parse(iso) - 864e5).toISOString(); // a freeze ends at midnight after its last day
+  return (
+    <>
+      <h2>Calendar</h2>
+      <p>
+        No window opens on a freeze day when the gate runs with <code>--send</code>. A planned window is a note for your
+        team. Someone still has to start it.
+      </p>
+      <ul className="lines">
+        {plans.map((p) => (
+          <li key={p.id}>
+            <Pane kind={p.kind === "freeze" ? "still-out" : "fine"} />
+            <div>
+              <b>{p.note}</b>
+              <span>
+                {p.kind === "window"
+                  ? `Window: ${when(p.starts)}, for ${many(Math.round((Date.parse(p.ends) - Date.parse(p.starts)) / 60_000), "minute", "minutes")}`
+                  : `Freeze: ${date(p.starts)}${date(p.starts) === date(last(p.ends)) ? "" : ` to ${date(last(p.ends))}`}`}
+              </span>
+            </div>
+            {!sample && <Act action={unplan} project={project} button="Remove" hidden={{ entry: p.id }} />}
+          </li>
+        ))}
+      </ul>
+      {!sample && (
+        <div className="plans">
+          <Act action={plan} project={project} button="Plan a window" hidden={{ kind: "window" }}>
+            <label>
+              Day
+              <input type="date" name="from" required />
+            </label>
+            <label>
+              Start time, in UTC
+              <input type="time" name="at" required />
+            </label>
+            <label>
+              Minutes
+              <input type="number" name="minutes" min={1} max={1440} defaultValue={10} required />
+            </label>
+            <label>
+              What it tests
+              <input name="note" required maxLength={120} placeholder="TLS 1.3 only" />
+            </label>
+          </Act>
+          <Act action={plan} project={project} button="Add a freeze" hidden={{ kind: "freeze" }}>
+            <label>
+              First day
+              <input type="date" name="from" required />
+            </label>
+            <label>
+              Last day
+              <input type="date" name="to" />
+            </label>
+            <label>
+              Why
+              <input name="note" required maxLength={120} placeholder="Month end" />
+            </label>
+          </Act>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function CurfewsScreen({
+  list,
+  plans,
+  project,
+  sample,
+}: {
+  list: Curfew[];
+  plans: Planned[];
+  project: string;
+  sample: boolean;
+}) {
   const open = list.find((c) => !c.closed);
   return (
     <>
@@ -334,11 +421,37 @@ export function CurfewsScreen({ list, project, sample }: { list: Curfew[]; proje
             </li>
           ))}
       </ul>
+      <Plans plans={plans} project={project} sample={sample} />
     </>
   );
 }
 
-export function UnknownsScreen({ list }: { list: Surprise[] }) {
+/** Some programs only run at certain times. Which of those times has this project seen? */
+function Calendar({ days }: { days: Town["days"] }) {
+  const seen = days.filter((d) => d.seen > 0).map((d) => new Date(`${d.day}T00:00:00Z`));
+  const lastOfMonth = seen.filter((d) => new Date(d.getTime() + 864e5).getUTCDate() === 1);
+  const times = [
+    { one: "month end", more: "month ends", n: lastOfMonth.length },
+    { one: "quarter end", more: "quarter ends", n: lastOfMonth.filter((d) => d.getUTCMonth() % 3 === 2).length },
+    { one: "weekend", more: "weekends", n: seen.filter((d) => d.getUTCDay() === 6).length },
+    { one: "year end", more: "year ends", n: lastOfMonth.filter((d) => d.getUTCMonth() === 11).length },
+  ];
+  const [met, missed] = [times.filter((t) => t.n > 0), times.filter((t) => t.n === 0)];
+  if (seen.length === 0) return null;
+  return (
+    <>
+      <h2>{missed.length ? "Gaps in what you’ve watched" : "What you’ve watched"}</h2>
+      <p>
+        In the last three months you watched {many(seen.length, "day", "days")}
+        {met.length > 0 && `, with ${met.map((t) => many(t.n, t.one, t.more)).join(", ")}`}.
+        {missed.length > 0 && ` You haven’t watched a ${missed.map((t) => t.one).join(", or a ")} yet.`} Only you know
+        the rest, such as a payday or a big sale.
+      </p>
+    </>
+  );
+}
+
+export function UnknownsScreen({ list, days }: { list: Surprise[]; days: Town["days"] }) {
   if (list.length < 7)
     return (
       <>
@@ -347,6 +460,7 @@ export function UnknownsScreen({ list }: { list: Surprise[] }) {
           Once you have watched for about six weeks, this page looks back at each day and shows how much of the next
           four weeks’ traffic came from clients you hadn’t seen by then.
         </p>
+        <Calendar days={days} />
       </>
     );
   const sorted = list.map((p) => p.share).sort((a, b) => a - b);
@@ -369,6 +483,7 @@ export function UnknownsScreen({ list }: { list: Surprise[] }) {
         clients can still turn up, and jobs that run once a month or once a year are the ones most often missed. Use a
         live window for the rest.
       </p>
+      <Calendar days={days} />
     </>
   );
 }
@@ -381,6 +496,13 @@ export function ProofScreen({ list, project, sample }: { list: Proof[]; project:
         Each one names the exact settings by fingerprint and carries two signatures, one of them post-quantum. Anyone
         can check it with <code>curvefew verify</code>, without this site.
       </p>
+      {list.length > 0 && (
+        <p>
+          For a yearly review such as PCI DSS 12.3.3, download them into a folder and run{" "}
+          <code>curvefew audit nginx.conf --records folder</code>. It adds an inventory of what is in use and marks what
+          only a person can answer.
+        </p>
+      )}
       <ul className="lines">
         {list.map((p) => (
           <li key={p.id}>

@@ -1,5 +1,16 @@
 import type { DB, Person } from "./db";
-import type { Curfew, OneClient, Proof, Rehearsal, RehearsalRow, Settings, Source, Surprise, Town } from "./types";
+import type {
+  Curfew,
+  OneClient,
+  Planned,
+  Proof,
+  Rehearsal,
+  RehearsalRow,
+  Settings,
+  Source,
+  Surprise,
+  Town,
+} from "./types";
 
 const day = (c: string) => `to_char(${c}, 'YYYY-MM-DD')`;
 const time = (c: string) => `to_char(${c} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
@@ -71,6 +82,10 @@ export async function fromDatabase(db: DB, me: Person): Promise<Source> {
       all<Curfew>(`select f.id, w.name watcher, ${time("opened")} opened, ${time("ends")} ends, ${time("closed")} closed, coalesce(why, '') why,
         known, tried, passed, failed, bet, stop_asked is not null "stopAsked", closed is null and heard < now() - interval '30 seconds' silent
         from curfew f join watcher w on w.id = f.watcher where f.project = $1 order by f.opened desc limit 50`),
+    calendar: () =>
+      all<Planned>(
+        `select id, kind, ${time("starts")} starts, ${time("ends")} ends, note from calendar where project = $1 and calendar.ends > now() order by calendar.starts limit 100`,
+      ),
     proofs: () =>
       all<Proof>(
         `select id, name, digest, key, ${time("at")} at from proof where project = $1 order by proof.at desc limit 100`,

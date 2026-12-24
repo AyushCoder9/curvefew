@@ -8,7 +8,8 @@ import {
 } from "@simplewebauthn/server";
 import { z } from "zod";
 import { address, allowed, type DB, secret, sha, tx } from "@/server/db";
-import { endSession, recall, remember, sameSite, site, startSession, token } from "@/server/session";
+import { askGithub, type Github, hasGithub } from "@/server/oauth";
+import { endSession, passkeyRight, recall, remember, sameSite, site, startSession, token } from "@/server/session";
 
 export const dynamic = "force-dynamic";
 const rpID = () => new URL(site()).hostname;
@@ -143,10 +144,24 @@ const steps: Record<string, (body: Record<string, unknown>) => Promise<unknown>>
       await startSession(db, rows[0].id);
       return { recovery };
     }),
+  /** Sends someone to GitHub. The state and the PKCE secret stay here, tied to this browser. */
+  github: (b) =>
+    tx(async (db) => {
+      if (!hasGithub()) throw new Say("GitHub sign-in is not set up here.");
+      const [state, verifier] = [secret(24), secret(48)];
+      const invite = typeof b.invite === "string" && b.invite ? b.invite.slice(0, 80) : null;
+      await remember(db, state, { step: "github", verifier, invite } satisfies Github, "lax");
+      return { url: askGithub(state, verifier) };
+    }),
   add: () =>
     tx(async (db) => {
-      const person = await whoAmI(db);
-      if (!person) throw new Say("Sign in first.");
+      const right = await passkeyRight(db);
+      if (!right) throw new Say("Sign in first.");
+      // Otherwise a stolen session could add its own passkey and then confirm anything.
+      if (!right.ok && right.has) return { confirm: true };
+      if (!right.ok)
+        throw new Say("Sign out, sign in with GitHub again, and add the passkey within five minutes of that.");
+      const person = right.person;
       const { rows } = await db.query<{ id: string; name: string }>(
         "select k.id, p.name from auth.person p left join auth.passkey k on k.person = p.id where p.id = $1",
         [person],
@@ -163,6 +178,7 @@ const steps: Record<string, (body: Record<string, unknown>) => Promise<unknown>>
       const r = await recall<Add>(db, "add");
       if (!r || r.kind.person !== (await whoAmI(db))) throw new Say("That took too long. Start again.");
       await save(db, r.kind.person, await checkNew(b.response as RegistrationResponseJSON, r.challenge));
+      await db.query("update auth.session set confirmed = now() where hash = $1", [sha((await token()) ?? "")]);
       return { ok: true };
     }),
   out: () =>

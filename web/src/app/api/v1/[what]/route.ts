@@ -9,6 +9,8 @@ const MAX_CLIENTS = 20_000;
 
 const reply = (x: unknown) =>
   isRefusal(x) ? Response.json({ error: x.error }, { status: x.status }) : Response.json(x);
+/** Notes are typed by teammates and end up in a terminal. */
+const plain = (s: string) => s.replace(/[^\p{L}\p{N} .,'’()_-]/gu, "?").slice(0, 80);
 const bad = (error: string, status = 400): Refusal => ({ status, error });
 
 async function store(db: DB, project: string, org: string, input: unknown, source: string) {
@@ -147,7 +149,16 @@ const routes: Record<string, (request: Request) => Promise<unknown>> = {
       if (!rows[0]) return bad("that window belongs to another watcher", 403);
       if (rows[0].fresh) await db.query("select note('opened a curfew window')");
       if (c.closed) await db.query("select note($1)", [`closed a curfew window: ${c.why}`]);
-      return { stop: rows[0].stop_asked !== null };
+      if (rows[0].stop_asked) return { stop: true, why: "someone pressed stop on the dashboard" };
+      const freeze = c.anyway
+        ? undefined
+        : (
+            await db.query<{ note: string }>(
+              "select note from calendar where project = $1 and kind = 'freeze' and starts <= now() and ends > now() limit 1",
+              [w.project],
+            )
+          ).rows[0];
+      return freeze ? { stop: true, why: `the dashboard has a freeze: ${plain(freeze.note)}` } : { stop: false };
     }),
 };
 

@@ -9,7 +9,7 @@ test: ## everything that needs no Docker
 	go vet ./cmd/... ./internal/... && go test ./cmd/... ./internal/...
 
 real: ## compare the rules with real servers (needs Docker)
-	CURVEFEW_DOCKER=1 go test -count=1 -timeout 40m ./internal/box ./internal/ring -v
+	CURVEFEW_DOCKER=1 go test -count=1 -timeout 40m ./internal/box ./internal/ring ./internal/rehearse -v
 
 VERSION ?= dev
 release: ## programs for every system, with checksums

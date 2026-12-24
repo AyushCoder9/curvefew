@@ -19,7 +19,22 @@ const b64 = z
   .max(400)
   .regex(/^[A-Za-z0-9+/]*={0,2}$/);
 
-export const shape = z.strictObject({
+const algorithms = z.array(z.string().regex(/^[A-Za-z0-9@.:_+-]{1,64}$/)).max(256);
+const back = z.strictObject({ ciphers: algorithms, macs: algorithms });
+const overSSH = z.strictObject({
+  ssh: z.strictObject({
+    software: z
+      .string()
+      .regex(/^[A-Za-z0-9/:_.-]{1,40}$/)
+      .optional(),
+    kex: algorithms,
+    hostKeys: algorithms,
+    ciphers: algorithms,
+    macs: algorithms,
+    back: back.optional(),
+  }),
+});
+const overTLS = z.strictObject({
   rec: u16,
   ver: u16,
   sid: z.number().int().min(0).max(32),
@@ -39,6 +54,7 @@ export const shape = z.strictObject({
     .max(128)
     .nullable(),
 });
+export const shape = z.union([overTLS, overSSH]);
 export const pair = z.strictObject({
   code: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
   name: clean(60).pipe(z.string().min(1)),
@@ -114,4 +130,5 @@ export const curfew = z.strictObject({
   passed: count,
   failed: count,
   bet: z.number().min(0).max(1e300),
+  anyway: z.boolean().default(false), // the person at the gate chose to ignore freeze days
 });

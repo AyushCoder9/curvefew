@@ -156,3 +156,9 @@
     grid-template-columns: 1fr;
   }
 }
+.plans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 10px 48px;
+  max-width: 860px;
+}

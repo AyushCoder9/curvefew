@@ -40,6 +40,22 @@ type File struct{ Name, Text string }
 // Include finds the files a config names in an include line, which may hold a pattern. None is not an error.
 type Include func(pattern string) ([]File, error)
 
+const maxIncludes = 200
+
+// Limited stops files that include each other over and over.
+func (f Include) Limited() Include {
+	if f == nil {
+		return nil
+	}
+	n := 0
+	return func(pattern string) ([]File, error) {
+		if n++; n > maxIncludes {
+			return nil, fmt.Errorf("too many files include each other")
+		}
+		return f(pattern)
+	}
+}
+
 // CertKind tells what kind of key a certificate file holds.
 type CertKind func(path string) (string, error)
 
@@ -251,7 +267,7 @@ func Parse(text string, kind CertKind) ([]Site, error) { return ParseWith(text, 
 func ParseWith(text string, kind CertKind, include Include) ([]Site, error) {
 	top, err := lex(text)
 	if err == nil {
-		top, err = spread(top, include, 0)
+		top, err = spread(top, include.Limited(), 0)
 	}
 	if err != nil {
 		return nil, err

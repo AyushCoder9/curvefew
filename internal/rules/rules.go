@@ -1,7 +1,7 @@
 // Package rules predicts what a TLS server answers, without a network or keys.
 //
 // It is fast enough to try thousands of settings while someone drags a slider. It is not the last word:
-// the box package asks the real server, and a nightly test compares the two on random input.
+// the box package asks the real server, and a weekly test compares the two on random input.
 package rules
 
 import (

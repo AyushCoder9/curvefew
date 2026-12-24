@@ -180,6 +180,10 @@ export function sample(now = new Date()): Source {
     rehearsals: async () => rehearsals,
     rehearsal: async (id) => rehearsals.find((r) => r.id === id) ?? null,
     curfews: async () => curfews,
+    calendar: async () => [
+      { id: "1", kind: "window", starts: ago(-3, 2), ends: ago(-3, 2.25), note: "TLS 1.3 only, partners told" },
+      { id: "2", kind: "freeze", starts: ago(-6), ends: ago(-9), note: "Month end" },
+    ],
     proofs: async () => [
       { id: "1", name: "nginx.conf", digest: digestOf("sample"), key: "1f0c9a63d2be7745", at: ago(16, 10) },
     ],

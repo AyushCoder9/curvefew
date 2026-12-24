@@ -713,3 +713,28 @@ tbody th {
     overflow-wrap: anywhere;
   }
 }
+.which {
+  border: 0;
+  padding: 0;
+  margin: 0 0 18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+}
+.which legend {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.which label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  cursor: pointer;
+}
+.which input {
+  accent-color: var(--ink);
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}

@@ -21,6 +21,11 @@ create table if not exists auth.passkey (
   created timestamptz not null default now()
 );
 create index if not exists passkey_person on auth.passkey (person);
+create table if not exists auth.github (
+  id bigint primary key, -- GitHub's number for the account. We keep no GitHub name, address or token
+  person uuid not null unique references auth.person on delete cascade,
+  created timestamptz not null default now()
+);
 create table if not exists auth.session (
   hash bytea primary key,
   person uuid not null references auth.person on delete cascade,
@@ -175,6 +180,17 @@ create table if not exists curfew (
 );
 create index if not exists curfew_project on curfew (org, project, opened desc);
 create index if not exists curfew_watcher on curfew (watcher);
+create table if not exists calendar (
+  id uuid primary key default gen_random_uuid(),
+  org uuid not null,
+  project uuid not null,
+  kind text not null check (kind in ('window', 'freeze')),
+  starts timestamptz not null,
+  ends timestamptz not null check (ends > starts),
+  note text not null check (length(note) between 1 and 120),
+  foreign key (org, project) references project (org, id) on delete cascade
+);
+create index if not exists calendar_project on calendar (org, project, ends);
 create table if not exists audit (
   org uuid not null references org on delete cascade,
   n bigint not null,
@@ -197,7 +213,7 @@ begin
   if not exists (select from pg_roles where rolname = 'curvefew_app') then
     create role curvefew_app login nosuperuser nocreatedb nocreaterole nobypassrls noinherit;
   end if;
-  foreach t in array array['member','invite','project','pairing','watcher','client','sighting','rehearsal','proof','curfew','audit'] loop
+  foreach t in array array['member','invite','project','pairing','watcher','client','sighting','rehearsal','proof','curfew','calendar','audit'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists mine on %I', t);
     execute format('create policy mine on %I using (org = (select here())) with check (org = (select here()))', t);
@@ -335,6 +351,7 @@ language sql security definer set search_path = public, auth, pg_temp as $$
   delete from auth.hit where slot < extract(epoch from now())::bigint / 60 - 60;
   delete from invite where expires < now();
   delete from pairing where expires < now();
+  delete from calendar where ends < now() - interval '13 months';
   delete from sighting where day < now() - interval '13 months';
   update curfew set closed = heard, why = 'contact was lost' where closed is null and heard < now() - interval '5 minutes';
 $$;
@@ -346,12 +363,14 @@ revoke all on schema public from public;
 grant usage on schema public, auth to curvefew_app;
 grant select, insert, update, delete on auth.passkey, auth.session, auth.challenge, auth.hit to curvefew_app;
 grant select, update on auth.person to curvefew_app;
+grant select, insert on auth.github to curvefew_app;
 grant select, update on org, project to curvefew_app;
 grant insert, delete on project to curvefew_app;
 grant select on member, watcher, audit to curvefew_app;
 grant update (revoked, batch) on watcher to curvefew_app;
 grant select, insert, delete on invite, pairing to curvefew_app;
 grant select, insert, update, delete on client, sighting, rehearsal, curfew to curvefew_app;
+grant select, insert, delete on calendar to curvefew_app;
 grant select, insert on proof to curvefew_app;
 grant execute on function here(), enter_person(bytea, uuid), watcher_key(text), enter_watcher(text, text),
   enter_repository(uuid, text), pair_watcher(bytea, text, text, text, text), new_person(text, bytea, bytea), note(text),

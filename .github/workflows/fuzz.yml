@@ -1,0 +1,31 @@
+name: Fuzz
+# Feeds random input to everything that reads data from strangers.
+on:
+  schedule: [{ cron: "7 1 * * 6" }]
+  workflow_dispatch:
+    inputs:
+      time: { description: How long for each reader, default: 1h }
+permissions: { contents: read }
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: FuzzParse, package: ./internal/hello }
+          - { target: FuzzFile, package: ./internal/capture }
+          - { target: FuzzPacket, package: ./internal/capture }
+          - { target: FuzzReader, package: ./internal/ssh }
+          - { target: FuzzConfig, package: ./internal/rehearse }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - env: { TIME: "${{ inputs.time || '1h' }}", TARGET: "${{ matrix.target }}", PACKAGE: "${{ matrix.package }}" }
+        run: go test -run xxx -fuzz "^$TARGET\$" -fuzzminimizetime 10s -fuzztime "$TIME" "$PACKAGE" | awk 'NR % 20 == 1 || !/^fuzz: elapsed/'
+        shell: bash
+      - if: failure()
+        run: tail -n +1 internal/*/testdata/fuzz/*/* | head -c 20000

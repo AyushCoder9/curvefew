@@ -318,7 +318,7 @@ func ringStart(ctx context.Context, f *flag.FlagSet, socket *string, args []stri
 	normal := f.Float64("normal", 0.005, "the share of connections that fail on an ordinary day")
 	limit := f.Float64("odds", 1000, "stop when it is this unlikely that nothing is wrong")
 	most := f.Int("max-failures", 0, "also stop at this many failures (0: no limit)")
-	anyway := f.Bool("anyway", false, "open the window even on a freeze day from curvefew.yml")
+	anyway := f.Bool("anyway", false, "open the window even on a freeze day from curvefew.yml or the dashboard")
 	send := f.Bool("send", false, "show the window on your dashboard, where anyone on your team can stop it (see connect)")
 	newConfig := f.String("new-config", "", "the new server config this window tests, for --results")
 	results := f.String("results", "", "write which kinds of client got through to this file (see rehearse --seen-live)")
@@ -357,13 +357,13 @@ func ringStart(ctx context.Context, f *flag.FlagSet, socket *string, args []stri
 		fmt.Printf("Watching for %s first. Only clients that work today will be tried.\n", *warm)
 	}
 	fmt.Println("Press Ctrl+C to close the window at any time.")
-	var follow func(context.Context, ring.Count, bool) bool
+	var follow func(context.Context, ring.Count, bool) string
 	if *send {
 		link, err := openLink()
 		if err != nil {
 			return err
 		}
-		follow = followWindow(link, time.Now().Add(*warm+*length))
+		follow = followWindow(link, time.Now().Add(*warm+*length), *anyway)
 	}
 	n, err := c.Run(ctx, ring.Window{Follow: follow, For: *length, Warm: *warm, Bet: ring.NewBet(*normal, *limit), MaxFail: *most, Tell: func(n ring.Count, e ring.Event) {
 		if e.Result != "worked" {

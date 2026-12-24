@@ -7,6 +7,7 @@ export type Outcome = {
   cipher?: number;
   group?: number;
   cert?: string;
+  kex?: string; // SSH
 };
 export type Change = { kind: string; value: string };
 
@@ -24,10 +25,12 @@ const VERSIONS: Record<number, string> = { 769: "TLS 1.0", 770: "TLS 1.1", 771: 
 
 export function say(o: Outcome): string {
   if (!o.ok) return "Refused";
+  if (o.kex) return `SSH, ${o.kex.split("@")[0]}`;
   const g = o.group ? (GROUPS[o.group] ?? "other") : "RSA";
   return `${VERSIONS[o.version ?? 0] ?? "TLS"}, ${g}`;
 }
-export const isQuantum = (o: Outcome) => o.group === 4588 || o.group === 4587 || o.group === 4589;
+export const isQuantum = (o: Outcome) =>
+  o.group === 4588 || o.group === 4587 || o.group === 4589 || /^(mlkem|sntrup)/.test(o.kex ?? "");
 
 const CERTS: Record<string, string> = {
   p256: "P-256",
@@ -47,6 +50,14 @@ export function sayChange(c: Change): string {
       return `also serve a ${CERTS[c.value] ?? c.value} certificate`;
     case "cipher":
       return `add the cipher ${c.value}`;
+    case "ssh-kex":
+      return `add ${c.value} to KexAlgorithms`;
+    case "ssh-host-key":
+      return `offer a host key for ${c.value}`;
+    case "ssh-cipher":
+      return `add ${c.value} to Ciphers`;
+    case "ssh-mac":
+      return `add ${c.value} to MACs`;
   }
   return "add @SECLEVEL=0 to ssl_ciphers";
 }

@@ -1,6 +1,7 @@
 "use client";
 import { useId, useState } from "react";
 import atlas from "@/data/atlas.json";
+import overSSH from "@/data/ssh.json";
 import { Scroll } from "@/ui/Scroll";
 
 type Rule = keyof (typeof atlas)[number]["works"];
@@ -14,6 +15,15 @@ const RULES: { rule: Rule; short: string; long: string }[] = [
   { rule: "post-quantum-certificate", short: "Post-quantum certificate", long: "the only certificate is post-quantum" },
 ];
 const families = [...new Set(atlas.map((a) => a.family))];
+
+type SshRule = keyof (typeof overSSH)[number]["works"];
+const SSH_RULES: { rule: SshRule; name: string }[] = [
+  { rule: "defaults", name: "OpenSSH 10.3 as it comes" },
+  { rule: "modern-ciphers", name: "Modern ciphers" },
+  { rule: "ed25519-only", name: "Ed25519 host key" },
+  { rule: "post-quantum-only", name: "Post-quantum keys" },
+  { rule: "ml-kem-only", name: "ML-KEM only" },
+];
 
 /** The oldest version from which every newer one gets in, plus any older ones that also do. */
 function since(family: string, rule: Rule) {
@@ -112,6 +122,42 @@ export function Atlas() {
                 <th scope="row">{a.version}</th>
                 <td>{a.library}</td>
                 {RULES.map((r) => (
+                  <td key={r.rule} data-kind={a.works[r.rule] ? "all" : "none"}>
+                    {a.works[r.rule] ? "Gets in" : "Locked out"}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Scroll>
+      <h2>SSH programs</h2>
+      <p>
+        {overSSH.filter((s) => s.pq).length} of {overSSH.length} get post-quantum protection from a new OpenSSH server.
+        Some know only NTRU Prime and others only ML-KEM, so a server needs both to protect everyone who can be.
+      </p>
+      <Scroll label="SSH programs">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Program</th>
+              <th scope="col">Key exchange it gets</th>
+              {SSH_RULES.map((r) => (
+                <th scope="col" key={r.rule}>
+                  {r.name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {overSSH.map((a) => (
+              <tr key={a.name}>
+                <th scope="row">{a.name}</th>
+                <td>
+                  {a.kex.replace(/-sha\d+$/, "")}
+                  {a.pq && " (post-quantum)"}
+                </td>
+                {SSH_RULES.map((r) => (
                   <td key={r.rule} data-kind={a.works[r.rule] ? "all" : "none"}>
                     {a.works[r.rule] ? "Gets in" : "Locked out"}
                   </td>

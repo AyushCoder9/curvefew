@@ -92,7 +92,8 @@ func Parse(text string, kind nginx.CertKind, include nginx.Include) ([]nginx.Sit
 	if err != nil {
 		return nil, err
 	}
-	snippets := map[string][]row{}
+	include = include.Limited()
+	snippets, imports := map[string][]row{}, 0
 	var notes []nginx.Note
 	var spread func(rows []row, depth int) ([]row, error)
 	spread = func(rows []row, depth int) (out []row, err error) {
@@ -103,6 +104,9 @@ func Parse(text string, kind nginx.CertKind, include nginx.Include) ([]nginx.Sit
 				}
 				out = append(out, r)
 				continue
+			}
+			if imports++; imports > 1000 {
+				return nil, fmt.Errorf("line %d: too many imports", r.line)
 			}
 			more, ok := snippets[r.words[1]]
 			if !ok && include != nil {
@@ -197,7 +201,7 @@ func site(rows []row, auto string, kind nginx.CertKind) (nginx.Site, error) {
 	chosen := defaultGroups
 	cert := auto
 	for _, r := range rows {
-		if r.words[0] != "tls" {
+		if len(r.words) == 0 || r.words[0] != "tls" {
 			continue
 		}
 		if len(r.words) == 3 {
@@ -208,6 +212,9 @@ func site(rows []row, auto string, kind nginx.CertKind) (nginx.Site, error) {
 			cert, s.CertPath = k, []string{r.words[1]}
 		}
 		for _, k := range r.kids {
+			if len(k.words) == 0 {
+				continue
+			}
 			bad := func(what, v string) error {
 				return fmt.Errorf("line %d: Caddy does not know the %s %q", k.line, what, v)
 			}

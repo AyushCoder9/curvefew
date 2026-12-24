@@ -140,8 +140,8 @@ type Window struct {
 	MaxFail int // stop at this many failures whatever the bet says. 0 means no limit
 	Tell    func(Count, Event)
 	// Follow reports progress somewhere every few seconds, and once at the end with last set. If it returns
-	// true, the window closes. It runs beside the window, so a slow or broken site never holds it up.
-	Follow func(ctx context.Context, c Count, last bool) (stop bool)
+	// a reason, the window closes. It runs beside the window, so a slow or broken site never holds it up.
+	Follow func(ctx context.Context, c Count, last bool) (stop string)
 }
 
 // Run opens a window and closes it when the time is up, when too many clients fail, or when ctx ends.
@@ -196,7 +196,7 @@ func (c Control) Run(ctx context.Context, w Window) (count Count, err error) {
 		}
 	}
 	start := time.Now()
-	halt := make(chan struct{}, 1)
+	halt := make(chan string, 1)
 	var following atomic.Bool
 	follow := func() {
 		if w.Follow == nil || !following.CompareAndSwap(false, true) {
@@ -206,9 +206,9 @@ func (c Control) Run(ctx context.Context, w Window) (count Count, err error) {
 		now.Bet, now.FailShapes, now.PassShapes = w.Bet.Worth(), nil, nil
 		go func() {
 			defer following.Store(false)
-			if w.Follow(live, now, false) {
+			if why := w.Follow(live, now, false); why != "" {
 				select {
-				case halt <- struct{}{}:
+				case halt <- why:
 				default:
 				}
 			}
@@ -244,8 +244,7 @@ func (c Control) Run(ctx context.Context, w Window) (count Count, err error) {
 			if err := open(); err != nil {
 				return count, err
 			}
-		case <-halt:
-			count.Why = "someone pressed stop on the dashboard"
+		case count.Why = <-halt:
 			return count, err
 		case <-tick.C:
 			follow()

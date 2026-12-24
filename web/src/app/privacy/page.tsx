@@ -27,9 +27,11 @@ export default function Page() {
         </p>
         <h2>The dashboard, if you choose to use it</h2>
         <p>
-          We store the name you type, your passkey’s public half, and what your machines send: kinds of client, daily
-          counts, results and scrambled partner codes. One cookie keeps you signed in for 12 hours. Counts are deleted
-          after 13 months. “Delete everything” in Settings removes your team and all of its data right away.
+          We store the name you type or your public GitHub name, your passkey’s public half, and what your machines
+          send: kinds of client, daily counts, results and scrambled partner codes. One cookie keeps you signed in for
+          12 hours. Counts are deleted after 13 months. If you sign in with GitHub, we also store your GitHub account
+          number. We don’t store your email or anything that gives access to your account. “Delete everything” in
+          Settings removes your team and all of its data right away.
         </p>
         <h2>Who runs the servers</h2>
         <p>

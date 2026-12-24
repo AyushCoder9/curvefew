@@ -4,7 +4,7 @@ import { Scroll } from "@/ui/Scroll";
 import { Comment } from "./Comment";
 import { type Call, type Envelope, type Program, type PublicKey, type Report, type Row, useEngine } from "./engine";
 import { Key, Pane, Street } from "./Street";
-import { RECIPES, TODAY, WORD } from "./settings";
+import { RECIPES, SSH_RECIPES, SSH_TODAY, TODAY, WORD } from "./settings";
 import { Attack, Fill, Ring, You } from "./stations";
 import { isQuantum, say, sayChange } from "./words";
 
@@ -25,6 +25,8 @@ export function Demo() {
   const { call, state } = useEngine();
   const [at, setAt] = useState<Station>("rehearse");
   const [after, setAfter] = useState(RECIPES[0]?.text ?? TODAY);
+  const [sshAfter, setSshAfter] = useState(SSH_RECIPES[0]?.text ?? SSH_TODAY);
+  const [server, setServer] = useState<Server>("nginx");
   const [programs, setPrograms] = useState<Program[]>([]);
   const head = useRef<HTMLDivElement>(null);
 
@@ -70,7 +72,17 @@ export function Demo() {
         </p>
       </nav>
       <main id="content" className="station" key={at}>
-        {at === "rehearse" && <Rehearse call={call} after={after} setAfter={setAfter} programs={programs} />}
+        {at === "rehearse" && (
+          <Rehearse
+            key={server}
+            call={call}
+            server={server}
+            setServer={setServer}
+            after={server === "ssh" ? sshAfter : after}
+            setAfter={server === "ssh" ? setSshAfter : setAfter}
+            programs={programs}
+          />
+        )}
         {at === "quiet-loss" && <QuietLoss call={call} />}
         {at === "strict" && <Strictest call={call} />}
         {at === "you" && <You />}
@@ -89,15 +101,16 @@ export function Demo() {
   );
 }
 
+type Server = "nginx" | "ssh";
 type Rehearsal = { report: Report; comment: string; unused: { kind: string; value: string }[] | null };
 
-function useRehearsal(call: Call, before: string, after: string) {
+function useRehearsal(call: Call, before: string, after: string, server: Server = "nginx") {
   const [result, setResult] = useState<Rehearsal | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
-      call("rehearse", { before, after }).then(
+      call(server === "ssh" ? "ssh" : "rehearse", { before, after }).then(
         (r) => {
           if (!live) return;
           setResult(r);
@@ -110,22 +123,28 @@ function useRehearsal(call: Call, before: string, after: string) {
       live = false;
       clearTimeout(t);
     };
-  }, [call, before, after]);
+  }, [call, before, after, server]);
   return { result, error };
 }
 
 function Rehearse({
   call,
+  server,
+  setServer,
   after,
   setAfter,
   programs,
 }: {
   call: Call;
+  server: Server;
+  setServer: (s: Server) => void;
   after: string;
   setAfter: (s: string) => void;
   programs: Program[];
 }) {
-  const { result, error } = useRehearsal(call, TODAY, after);
+  const ssh = server === "ssh";
+  const today = ssh ? SSH_TODAY : TODAY;
+  const { result, error } = useRehearsal(call, today, after, server);
   const [picked, setPicked] = useState<string>();
   const [real, setReal] = useState<{ asked: number; agreed: number; ms: number } | "busy" | null>(null);
   const report = result?.report;
@@ -144,21 +163,36 @@ function Rehearse({
     <>
       <h1 aria-live="polite">{report?.headline ?? "Rehearsing…"}</h1>
       <p className="sub">
-        This is tomorrow’s settings file for a made-up shop. Change it, and 26 real programs try to connect.
+        This is tomorrow’s {ssh ? "SSH" : ""} settings file for a made-up shop. Change it, and {ssh ? 47 : 26} real
+        programs try to connect.
       </p>
+      <fieldset className="which">
+        <legend>Server</legend>
+        {(["nginx", "ssh"] as const).map((s) => (
+          <label key={s}>
+            <input type="radio" name="server" checked={server === s} onChange={() => setServer(s)} />
+            {s === "ssh" ? "SSH (OpenSSH)" : "Web (nginx)"}
+          </label>
+        ))}
+      </fieldset>
       <div className="bench">
         <section aria-label="Settings">
           <div className="recipes">
-            {RECIPES.map((r) => (
+            {(ssh ? SSH_RECIPES : RECIPES).map((r) => (
               <button type="button" key={r.name} aria-pressed={after === r.text} onClick={() => setAfter(r.text)}>
                 {r.name}
               </button>
             ))}
-            <button type="button" aria-pressed={after === TODAY} onClick={() => setAfter(TODAY)}>
+            <button type="button" aria-pressed={after === today} onClick={() => setAfter(today)}>
               Today’s file
             </button>
           </div>
-          <Editor value={after} onChange={setAfter} notes={report?.notes ?? []} label="Tomorrow’s nginx settings" />
+          <Editor
+            value={after}
+            onChange={setAfter}
+            notes={report?.notes ?? []}
+            label={ssh ? "Tomorrow’s sshd_config" : "Tomorrow’s nginx settings"}
+          />
           {error && (
             <p className="problem" role="alert">
               {error}
@@ -181,28 +215,37 @@ function Rehearse({
           )}
         </section>
       </div>
-      <div className="real">
-        <button type="button" className="button" onClick={ask} disabled={real === "busy" || !!error}>
-          {real === "busy" ? "Asking…" : "Ask a real server"}
-        </button>
-        <p aria-live="polite">
-          {real && real !== "busy" ? (
-            <>
-              <strong>
-                {real.agreed} of {real.asked} answers match.
-              </strong>{" "}
-              A real TLS server inside this tab just answered {real.asked} handshakes in {(real.ms / 1000).toFixed(1)}{" "}
-              seconds.
-            </>
-          ) : (
-            "The answers above are quick predictions. Check them against a real TLS server that runs inside this tab."
-          )}
+      {ssh ? (
+        <p className="fine-print">
+          The predictions follow OpenSSH 10.3 and matched it in every random test on my machine. This tab has no SSH
+          server to ask. The command line starts a real one.
         </p>
-      </div>
-      <p className="fine-print">
-        The predictions follow nginx 1.31 and matched it in 288,000 random tests on my machine. The server in this tab
-        is Go’s, so this check compares Go’s rules with Go’s server.
-      </p>
+      ) : (
+        <>
+          <div className="real">
+            <button type="button" className="button" onClick={ask} disabled={real === "busy" || !!error}>
+              {real === "busy" ? "Asking…" : "Ask a real server"}
+            </button>
+            <p aria-live="polite">
+              {real && real !== "busy" ? (
+                <>
+                  <strong>
+                    {real.agreed} of {real.asked} answers match.
+                  </strong>{" "}
+                  A real TLS server inside this tab just answered {real.asked} handshakes in{" "}
+                  {(real.ms / 1000).toFixed(1)} seconds.
+                </>
+              ) : (
+                "The answers above are quick predictions. Check them against a real TLS server that runs inside this tab."
+              )}
+            </p>
+          </div>
+          <p className="fine-print">
+            The predictions follow nginx 1.31 and matched it in 144,000 random tests on my machine. The server in this
+            tab is Go’s, so this check compares Go’s rules with Go’s server.
+          </p>
+        </>
+      )}
       {hit.length > 0 && <Affected rows={hit} />}
       {result?.unused && result.unused.length > 0 && !error && (
         <p className="unused">

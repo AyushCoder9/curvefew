@@ -1,10 +1,19 @@
 "use client";
 import { useEffect, useId, useState } from "react";
-import { flow, join, signIn, step } from "./passkey";
+import { flow, join, signIn, step, withGithub } from "./passkey";
 
-export function SignIn() {
+const PROBLEMS: Record<string, string> = {
+  busy: "Too many tries. Wait a few minutes.",
+  late: "That took too long, or was started in another browser. Try again.",
+  declined: "GitHub sign-in was cancelled.",
+  github: "GitHub didn’t confirm who you are. Try again.",
+  invite: "That invitation was used already, or has run out. Ask for a new one.",
+  member: "You already have a team here, so this invitation can’t be used with that GitHub account.",
+};
+
+export function SignIn({ github, problem }: { github: boolean; problem?: string }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState((problem && PROBLEMS[problem]) || "");
   const [recovery, setRecovery] = useState("");
   const [invite, setInvite] = useState<string | null>(null);
   const [lost, setLost] = useState(false);
@@ -80,12 +89,26 @@ export function SignIn() {
           <button type="submit" className="plain" disabled={busy}>
             Create a passkey
           </button>
+          {github && (
+            <p>
+              Or{" "}
+              <button type="button" className="linkish" disabled={busy} onClick={() => go(() => withGithub(invite))}>
+                {invite ? "join with GitHub" : "start with GitHub"}
+              </button>
+              . It only tells us your public name.
+            </p>
+          )}
         </form>
         <div>
-          <h2>I have a passkey</h2>
+          <h2>I’ve been here before</h2>
           <button type="button" className="plain" disabled={busy} onClick={() => go(signIn)}>
-            Sign in
+            Sign in with a passkey
           </button>
+          {github && (
+            <button type="button" className="plain" disabled={busy} onClick={() => go(() => withGithub(null))}>
+              Sign in with GitHub
+            </button>
+          )}
           {!lost ? (
             <p>
               <button type="button" className="linkish" onClick={() => setLost(true)}>

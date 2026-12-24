@@ -1,0 +1,44 @@
+name: Lab
+# Every week, runs the real programs again and checks our own website, then proposes the changes as a pull request.
+on:
+  schedule: [{ cron: "41 3 * * 3" }]
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - run: python3 lab/run.py --again
+      - run: python3 lab/ssh.py --again
+      - run: go run lab/tools/import.go
+      - run: go run lab/tools/self.go
+      - run: go test ./cmd/... ./internal/...
+      - run: make engine
+      - run: git add lab/results lab/ssh internal web/src/data web/public/engine && git diff --cached --binary > "$RUNNER_TEMP/lab.patch" && git diff --cached --stat | tail -20 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: lab, path: "${{ runner.temp }}/lab.patch", retention-days: 14 }
+  # Only this job may write, and it runs none of the programs above.
+  propose:
+    needs: run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write, pull-requests: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: lab, path: "${{ runner.temp }}" }
+      - name: Open a pull request if anything changed
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          [ -s "$RUNNER_TEMP/lab.patch" ] || { echo "Nothing changed."; exit 0; }
+          # The patch comes from a job that ran other people's programs, so it may only touch data.
+          git apply --numstat "$RUNNER_TEMP/lab.patch" | cut -f3 | grep -vE '^(lab/(results|ssh)/[a-z0-9.-]+\.json|internal/(clients/clients|ssh/programs)\.json|web/src/data/[a-z]+\.json|web/public/engine/(curvefew\.wasm|wasm_exec\.js))$' && { echo "Unexpected files"; exit 1; }
+          git apply --index "$RUNNER_TEMP/lab.patch"
+          git -c user.name=curvefew-lab -c user.email=lab@curvefew.invalid commit -qm "Lab results of $(date -u +%F)"
+          git push -qf origin HEAD:refs/heads/lab
+          gh pr view lab --json state -q .state 2>/dev/null | grep -q OPEN || gh pr create --head lab --base main --title "Weekly lab results" --body "New results from the real programs. Check the changed verdicts before merging."

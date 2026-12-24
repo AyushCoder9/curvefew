@@ -25,7 +25,7 @@ import (
 func main() {
 	for name, f := range map[string]func([]byte) (any, error){
 		"programs": programs, "rehearse": rehearse, "confirm": confirm, "strictest": strictest, "sign": sign, "check": check,
-		"fill": fill, "ring": ringDay, "attack": attack, "damage": damage,
+		"fill": fill, "ring": ringDay, "attack": attack, "damage": damage, "ssh": overSSH,
 	} {
 		js.Global().Get("curvefew").Set(name, js.FuncOf(func(_ js.Value, args []js.Value) any {
 			out := struct {

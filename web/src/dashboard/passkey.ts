@@ -32,6 +32,16 @@ export async function join(name: string, invite: string | null) {
   return step<{ recovery: string }>("joined", { response: await startRegistration({ optionsJSON }) });
 }
 export async function addPasskey() {
-  const optionsJSON = await step<Parameters<typeof startRegistration>[0]["optionsJSON"]>("add");
-  return step("added", { response: await startRegistration({ optionsJSON }) });
+  type Options = Parameters<typeof startRegistration>[0]["optionsJSON"];
+  let optionsJSON = await step<Options | { confirm: true }>("add");
+  if ("confirm" in optionsJSON) {
+    await signIn(); // the passkey they already have
+    optionsJSON = await step<Options>("add");
+  }
+  return step("added", { response: await startRegistration({ optionsJSON: optionsJSON as Options }) });
+}
+/** Leaves for GitHub. It comes back to /api/github/back. */
+export async function withGithub(invite: string | null) {
+  location.assign((await step<{ url: string }>("github", { invite })).url);
+  return new Promise(() => {}); // stay busy until the page is gone
 }

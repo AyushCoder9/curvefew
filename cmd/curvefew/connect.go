@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/AyushCoder9/curvefew/internal/recording"
 	"github.com/AyushCoder9/curvefew/internal/report"
@@ -198,23 +199,35 @@ func sendRehearsal(ctx context.Context, name, settings string, rs []report.Repor
 }
 
 // followWindow keeps the dashboard up to date about one window, and brings back a press on its stop button.
-func followWindow(l *site.Link, ends time.Time) func(context.Context, ring.Count, bool) bool {
+func followWindow(l *site.Link, ends time.Time, anyway bool) func(context.Context, ring.Count, bool) string {
 	b := make([]byte, 16)
 	rand.Read(b)
 	b[6], b[8] = b[6]&15|0x40, b[8]&0x3f|0x80
 	id := fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 	warned := false
-	return func(ctx context.Context, c ring.Count, last bool) bool {
+	return func(ctx context.Context, c ring.Count, last bool) string {
 		var out struct {
-			Stop bool `json:"stop"`
+			Stop bool   `json:"stop"`
+			Why  string `json:"why"`
 		}
 		err := l.Post(ctx, "curfews", map[string]any{"id": id, "ends": ends.UTC().Format("2006-01-02T15:04:05Z"), "closed": last, "why": c.Why,
-			"known": c.Known, "tried": c.Tried, "passed": c.Passed, "failed": c.Failed, "bet": min(c.Bet, 1e300)}, &out)
+			"known": c.Known, "tried": c.Tried, "passed": c.Passed, "failed": c.Failed, "bet": min(c.Bet, 1e300), "anyway": anyway}, &out)
 		if err != nil && !warned && ctx.Err() == nil {
 			warned = true
 			fmt.Fprintln(os.Stderr, "curvefew: the dashboard is not getting updates:", err)
 			fmt.Fprintln(os.Stderr, "The window carries on. Its stop button on the dashboard will not work, but Ctrl+C will.")
 		}
-		return out.Stop
+		if !out.Stop {
+			return ""
+		}
+		if out.Why = strings.Map(func(r rune) rune {
+			if unicode.IsPrint(r) {
+				return r
+			}
+			return -1
+		}, out.Why); out.Why == "" {
+			out.Why = "the dashboard said so"
+		}
+		return out.Why[:min(len(out.Why), 200)]
 	}
 }

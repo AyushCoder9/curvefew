@@ -124,7 +124,7 @@ func read(text, from string, line int, include nginx.Include, depth int) (out []
 // Read understands an sshd_config the way OpenSSH does: the first value for a setting wins, even when it
 // comes from an included file, and everything after Match is ignored here.
 func Read(text, image string, include nginx.Include) (*Settings, error) {
-	ds, notes, err := read(text, "", 0, include, 0)
+	ds, notes, err := read(text, "", 0, include.Limited(), 0)
 	if err != nil {
 		return nil, err
 	}

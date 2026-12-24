@@ -60,6 +60,7 @@ type Calls = {
     in: { before: string; after: string; own?: boolean };
     out: { report: Report; comment: string; unused: Change[] | null };
   };
+  ssh: { in: { before: string; after: string }; out: { report: Report; comment: string; unused: Change[] | null } };
   confirm: { in: { before: string; after: string }; out: { asked: number; agreed: number; ms: number } };
   strictest: {
     in: { before: string; allowed: number };
