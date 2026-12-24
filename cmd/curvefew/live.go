@@ -15,6 +15,8 @@ import (
 	"github.com/AyushCoder9/curvefew/internal/mcp"
 	"github.com/AyushCoder9/curvefew/internal/project"
 	"github.com/AyushCoder9/curvefew/internal/recording"
+	"github.com/AyushCoder9/curvefew/internal/rehearse"
+	"github.com/AyushCoder9/curvefew/internal/report"
 	"github.com/AyushCoder9/curvefew/internal/ring"
 	"github.com/AyushCoder9/curvefew/internal/rules"
 	"github.com/AyushCoder9/curvefew/internal/site"
@@ -32,7 +34,7 @@ func plural(n int, one, many string) string {
 
 func cmdWatch(ctx context.Context, args []string) error {
 	f := flags("watch", "Note each kind of client as it connects. Reads the start of connections and decrypts nothing. Linux only.")
-	list := f.String("ports", "443", "ports to watch, separated by commas")
+	list := f.String("ports", "443", "ports to watch, separated by commas. Add 22 for SSH")
 	iface := f.String("interface", "", "network interface (default: all)")
 	out := f.String("o", "clients.json", "the recording to add to")
 	send := f.Bool("send", false, "also send the counts to your dashboard every minute (see connect)")
@@ -86,9 +88,15 @@ func cmdWatch(ctx context.Context, args []string) error {
 	}
 	seen, dirty := 0, false
 	t := capture.NewTracker(ports, func(c capture.Seen) {
-		before := len(rec.Clients)
-		rec.Add(c.Shape, "", c.Finished, false, c.When)
 		seen, dirty = seen+1, true
+		before := len(rec.Clients)
+		if c.SSH != nil {
+			if rec.AddSSH(c.SSH, c.Finished, c.When); len(rec.Clients) > before && before < 200 {
+				fmt.Printf("%s  new client %s  %s\n", c.When.Format(time.TimeOnly), c.SSH.ID()[:6], bold(c.SSH.Name()))
+			}
+			return
+		}
+		rec.Add(c.Shape, "", c.Finished, false, c.When)
 		if len(rec.Clients) > before && before < 200 {
 			first, _, _ := strings.Cut(describe(c.Shape), "\n")
 			fmt.Printf("%s  new client %s  %s\n", c.When.Format(time.TimeOnly), c.Shape.ID()[:6], first)
@@ -217,6 +225,7 @@ func ringPlan(f *flag.FlagSet, args []string) error {
 	f.StringVar(&p.Listen, "listen", ":443", "where clients connect")
 	f.StringVar(&p.Old, "old", "", "the listener with today's settings, as host:port")
 	f.StringVar(&p.New, "new", "", "a second listener with the new settings, as host:port")
+	f.StringVar(&p.Door, "test-door", "", "also open this address with the new settings all the time, so partners can test themselves, such as :9444")
 	f.StringVar(&p.Dir, "dir", "/etc/haproxy/curvefew", "where these files will live on the server")
 	f.StringVar(&p.Socket, "socket", "/run/haproxy/curvefew.sock", "HAProxy's control socket")
 	f.BoolVar(&p.Proxy, "proxy-protocol", true, "tell your servers the client's real address with the PROXY protocol")
@@ -260,7 +269,9 @@ func ringPlan(f *flag.FlagSet, args []string) error {
 			return err
 		}
 		for _, c := range rec.Clients {
-			p.Protected = append(p.Protected, c.Shape)
+			if c.Shape != nil {
+				p.Protected = append(p.Protected, c.Shape)
+			}
 		}
 	}
 	cfg, err := p.Config()
@@ -292,6 +303,9 @@ func ringPlan(f *flag.FlagSet, args []string) error {
 
 If you run several load balancers, each keeps its own list, so a client could be tried once on each.
 `, *out, p.Dir)
+	if p.Door != "" {
+		fmt.Printf("Tell your partners to try %s. It always has the new settings, and it never affects their live connections.\n", p.Door)
+	}
 	if p.Proxy {
 		fmt.Println("Your two listeners must accept the PROXY protocol. Turn this off with --proxy-protocol=false.")
 	}
@@ -306,8 +320,20 @@ func ringStart(ctx context.Context, f *flag.FlagSet, socket *string, args []stri
 	most := f.Int("max-failures", 0, "also stop at this many failures (0: no limit)")
 	anyway := f.Bool("anyway", false, "open the window even on a freeze day from curvefew.yml")
 	send := f.Bool("send", false, "show the window on your dashboard, where anyone on your team can stop it (see connect)")
+	newConfig := f.String("new-config", "", "the new server config this window tests, for --results")
+	results := f.String("results", "", "write which kinds of client got through to this file (see rehearse --seen-live)")
 	if _, err := parse(f, args); err != nil {
 		return err
+	}
+	config := ""
+	if *results != "" {
+		if *newConfig == "" {
+			return errors.New("--results also needs --new-config, so the results can't be mistaken for another version")
+		}
+		var err error
+		if config, err = readConfig(*newConfig); err != nil {
+			return err
+		}
 	}
 	switch {
 	case *length <= 0 || *length > 24*time.Hour:
@@ -348,6 +374,9 @@ func ringStart(ctx context.Context, f *flag.FlagSet, socket *string, args []stri
 		fmt.Printf("\nThe window is closed because %s.\n", n.Why)
 		fmt.Printf("%s tried: %d passed, %d failed.\n", plural(n.Tried, "client", "clients"), n.Passed, n.Failed)
 	}
+	if *results != "" && n.Tried > 0 {
+		err = errors.Join(err, saveLive(*results, config, n.Opened, n.PassShapes, n.FailShapes))
+	}
 	if err != nil {
 		return err
 	}
@@ -366,9 +395,16 @@ func cmdMCP(ctx context.Context, args []string) error {
 	if _, err := parse(f, args); err != nil {
 		return err
 	}
-	list, err := loadClients(c.clients, nil, false)
-	if err != nil {
+	var o rehearse.Options
+	if err := fillClients(&o, c.clients, nil, false); err != nil {
 		return err
 	}
-	return mcp.Serve(ctx, os.Stdin, os.Stdout, version, list)
+	if c.clients != "" {
+		over := rehearse.Options{Family: rules.SSH}
+		if err := fillClients(&over, c.clients, nil, false); err != nil {
+			over.SSH = report.SSHLab() // the recording is about TLS only
+		}
+		o.SSH = over.SSH
+	}
+	return mcp.Serve(ctx, os.Stdin, os.Stdout, version, o.Clients, o.SSH)
 }

@@ -1,4 +1,4 @@
-// Package capture finds TLS clients in network packets. It reads only the first message of each
+// Package capture finds TLS and SSH clients in network packets. It reads only the first message of each
 // connection and the sizes of what follows. It never decrypts traffic and never keeps an address.
 package capture
 
@@ -8,12 +8,14 @@ import (
 	"time"
 
 	"github.com/AyushCoder9/curvefew/internal/hello"
+	"github.com/AyushCoder9/curvefew/internal/ssh"
 )
 
 // Seen is one client connection, reported once its fate is known.
 type Seen struct {
 	Shape    *hello.Shape
-	Finished bool // the handshake completed and data followed
+	SSH      *ssh.Shape // set instead of Shape for an SSH client
+	Finished bool       // the handshake completed and data followed
 	When     time.Time
 	Client   uint64 // a random-keyed hash, good only for telling clients apart while the program runs
 	QUIC     bool
@@ -49,6 +51,7 @@ type flow struct {
 	who      uint64
 	done     bool
 	quic     *quicFlow
+	ssh      *ssh.Reader
 }
 
 type key struct{ a, b uint64 }
@@ -157,6 +160,10 @@ func (t *Tracker) Close() {
 }
 
 func (t *Tracker) finish(f *flow) {
+	if f.ssh != nil && f.ssh.Shape != nil && !f.done {
+		f.done = true
+		t.out(Seen{SSH: f.ssh.Shape, Finished: f.ssh.Finished, When: f.last, Client: f.who})
+	}
 	if f.done || f.shape == nil {
 		return
 	}
@@ -198,7 +205,7 @@ func (t *Tracker) tcp(src, dst, b []byte, when time.Time) {
 	}
 	if f == nil {
 		// A new flow starts with a SYN, or, if we joined late, with a TLS handshake record.
-		late := len(data) > 5 && data[0] == 22 && data[1] == 3
+		late := len(data) > 5 && (data[0] == 22 && data[1] == 3 || string(data[:4]) == "SSH-")
 		if flags&flagSYN != 0 && flags&flagACK != 0 || flags&flagSYN == 0 && !late || !t.wants(dp) {
 			return
 		}
@@ -223,8 +230,8 @@ func (t *Tracker) tcp(src, dst, b []byte, when time.Time) {
 		}
 		s.push(seq, data, func(p []byte) { t.bytes(f, p) })
 	}
-	known := f.done || f.shape != nil && (f.refused || f.alert || f.data >= 2)
-	if known || flags&(flagFIN|flagRST) != 0 && (f.shape != nil || fromClient) {
+	known := f.done || f.ssh != nil && f.ssh.Finished || f.shape != nil && (f.refused || f.alert || f.data >= 2)
+	if known || flags&(flagFIN|flagRST) != 0 && (f.shape != nil || f.ssh != nil || fromClient) {
 		t.finish(f)
 		delete(t.flows, up)
 		delete(t.flows, down)
@@ -265,6 +272,15 @@ func (s *side) push(seq uint32, data []byte, use func([]byte)) {
 
 func (t *Tracker) bytes(f *flow, p []byte) {
 	if f.done {
+		return
+	}
+	if f.ssh == nil && f.shape == nil && len(f.first) == 0 && p[0] == 'S' {
+		f.ssh = &ssh.Reader{}
+	}
+	if f.ssh != nil {
+		if err := f.ssh.Write(p); err != nil && f.ssh.Shape == nil {
+			f.done = true
+		}
 		return
 	}
 	if f.shape == nil {

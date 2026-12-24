@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/AyushCoder9/curvefew/internal/hello"
 	"github.com/AyushCoder9/curvefew/internal/recording"
 	"github.com/AyushCoder9/curvefew/internal/report"
 	"github.com/AyushCoder9/curvefew/internal/ring"
@@ -87,14 +86,14 @@ func cmdConnect(ctx context.Context, args []string) error {
 }
 
 type sighting struct {
-	Day      string       `json:"day"`
-	Hash     string       `json:"hash"`
-	Name     string       `json:"name"`
-	Shape    *hello.Shape `json:"shape"`
-	Partial  bool         `json:"partial"`
-	Who      string       `json:"who"`
-	Seen     int          `json:"seen"`
-	Finished int          `json:"finished"`
+	Day      string `json:"day"`
+	Hash     string `json:"hash"`
+	Name     string `json:"name"`
+	Shape    any    `json:"shape"`
+	Partial  bool   `json:"partial"`
+	Who      string `json:"who"`
+	Seen     int    `json:"seen"`
+	Finished int    `json:"finished"`
 }
 
 type batch struct {
@@ -139,7 +138,11 @@ func nextBatch(rec *recording.File, to string) (b *batch, done func()) {
 			day = time.Now().UTC().Format(time.DateOnly)
 		}
 		n, _ := name(c)
-		b.Rows = append(b.Rows, sighting{day, c.ID, n, c.Shape, c.Partial, c.Who, c.Sending[0] - c.Sent[0], c.Sending[1] - c.Sent[1]})
+		var shape any = c.Shape
+		if c.SSH != nil {
+			shape = map[string]any{"ssh": c.SSH}
+		}
+		b.Rows = append(b.Rows, sighting{day, c.ID, n, shape, c.Partial, c.Who, c.Sending[0] - c.Sent[0], c.Sending[1] - c.Sent[1]})
 		used = append(used, c)
 	}
 	return b, func() {

@@ -15,6 +15,8 @@ import (
 	"github.com/AyushCoder9/curvefew/internal/names"
 	"github.com/AyushCoder9/curvefew/internal/rehearse"
 	"github.com/AyushCoder9/curvefew/internal/report"
+	"github.com/AyushCoder9/curvefew/internal/rules"
+	"github.com/AyushCoder9/curvefew/internal/ssh"
 	"github.com/AyushCoder9/curvefew/internal/verdict"
 )
 
@@ -53,15 +55,15 @@ var versions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 const maxLine = 4 << 20
 
 // Serve answers requests until the input ends.
-func Serve(ctx context.Context, in io.Reader, out io.Writer, version string, clients []report.Client) error {
+func Serve(ctx context.Context, in io.Reader, out io.Writer, version string, clients []report.Client, overSSH []report.SSHClient) error {
 	text := func(about string) map[string]any { return map[string]any{"type": "string", "description": about} }
-	server := map[string]any{"type": "string", "enum": []string{"nginx", "haproxy", "envoy"}, "description": "Which server the config is for. Leave out to guess."}
+	server := map[string]any{"type": "string", "enum": rehearse.Families, "description": "Which server the config is for. Leave out to guess."}
 	schema := func(need []string, props map[string]any) map[string]any {
 		return map[string]any{"type": "object", "properties": props, "required": need, "additionalProperties": false}
 	}
 	safe := map[string]any{"readOnlyHint": true, "openWorldHint": false}
 	options := func(a args) rehearse.Options {
-		o := rehearse.Options{Family: a.Server, RulesOnly: !a.Real, Clients: clients, Dir: "."}
+		o := rehearse.Options{Family: a.Server, RulesOnly: !a.Real, Clients: clients, SSH: overSSH, Dir: "."}
 		if o.Family == "" {
 			o.Family = rehearse.Guess("", a.New+a.Config)
 		}
@@ -69,7 +71,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, version string, cli
 	}
 	tools := []tool{
 		{Name: "rehearse_change", Title: "Rehearse an encryption change", Annotations: safe,
-			Description: "Call this before you change TLS settings such as protocols, ciphers, curves or certificates. It compares the old and new config and lists which real clients would be locked out, and which would still connect but silently lose protection. A change that weakens clients raises no error anywhere else.",
+			Description: "Call this before you change TLS or SSH settings such as protocols, ciphers, curves, certificates or KexAlgorithms. It compares the old and new config and lists which real clients would be locked out, and which would still connect but silently lose protection. A change that weakens clients raises no error anywhere else.",
 			InputSchema: schema([]string{"old_config", "new_config"}, map[string]any{"old_config": text("The whole config file as it is now."), "new_config": text("The whole config file with your change."), "server": server,
 				"ask_real_server": map[string]any{"type": "boolean", "description": "Also start the real server in a locked container. Slower, needs Docker."}}),
 			run: func(ctx context.Context, a args) (string, error) {
@@ -83,6 +85,19 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, version string, cli
 			Description: "Finds the tightest TLS versions, key exchange methods and ciphers that lock out, weaken and slow down none of the known clients.",
 			InputSchema: schema([]string{"config"}, map[string]any{"config": text("The whole config file."), "server": server, "can_lose": map[string]any{"type": "integer", "minimum": 0, "description": "How many clients may be locked out. Normally 0."}}),
 			run: func(_ context.Context, a args) (string, error) {
+				if o := options(a); o.Family == rules.SSH {
+					s, err := ssh.Read(a.Config, "", nil)
+					if err != nil {
+						return "", err
+					}
+					var shapes []*ssh.Shape
+					for _, c := range overSSH {
+						shapes = append(shapes, c.Shape)
+					}
+					got, lost := ssh.Strictest(shapes, *s, max(0, a.Allowed))
+					return fmt.Sprintf("Losing %d of %d clients:\n- KexAlgorithms %s\n- HostKeyAlgorithms %s\n- Ciphers %s\n- MACs %s\n", lost, len(shapes),
+						strings.Join(got.Kex, ","), strings.Join(got.HostKeys, ","), strings.Join(got.Ciphers, ","), strings.Join(got.MACs, ",")), nil
+				}
 				sites, err := options(a).Parse(a.Config)
 				if err != nil {
 					return "", err
@@ -165,7 +180,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, version string, cli
 				p.Version = versions[0]
 			}
 			err = reply(q.ID, map[string]any{"protocolVersion": p.Version, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "curvefew", "version": version},
-				"instructions": "Before changing TLS settings in nginx, HAProxy or Envoy, call rehearse_change with the old and new file. Do not apply a change that locks clients out or weakens them without asking the person first."}, nil)
+				"instructions": "Before changing TLS or SSH settings in nginx, HAProxy, Envoy, Caddy or sshd_config, call rehearse_change with the old and new file. Do not apply a change that locks clients out or weakens them without asking the person first."}, nil)
 		case "ping":
 			err = reply(q.ID, map[string]any{}, nil)
 		case "tools/list":

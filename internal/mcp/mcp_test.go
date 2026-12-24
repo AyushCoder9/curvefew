@@ -12,7 +12,7 @@ import (
 func talk(t *testing.T, clients []report.Client, lines ...string) []map[string]any {
 	t.Helper()
 	var out bytes.Buffer
-	if err := Serve(t.Context(), strings.NewReader(strings.Join(lines, "\n")), &out, "test", clients); err != nil {
+	if err := Serve(t.Context(), strings.NewReader(strings.Join(lines, "\n")), &out, "test", clients, report.SSHLab()); err != nil {
 		t.Fatal(err)
 	}
 	var got []map[string]any

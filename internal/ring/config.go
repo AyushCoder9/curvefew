@@ -40,13 +40,18 @@ type Plan struct {
 	Listen    string // where clients connect
 	Old, New  string // the two listeners, as host:port
 	Socket    string // HAProxy's control socket, a path or an address
+	Door      string // optional: an address that always has the new settings, for partners to try
 	Dir       string // where HAProxy finds the script and the list
 	Proxy     bool   // send the PROXY protocol, so the servers still see real addresses
 	Protected []*hello.Shape
 }
 
 func (p Plan) check() error {
-	for name, a := range map[string]string{"--listen": p.Listen, "--old": p.Old, "--new": p.New} {
+	all := map[string]string{"--listen": p.Listen, "--old": p.Old, "--new": p.New}
+	if p.Door != "" {
+		all["--test-door"] = p.Door
+	}
+	for name, a := range all {
 		host, port, err := net.SplitHostPort(a)
 		n, bad := strconv.Atoi(port)
 		if err != nil || bad != nil || n < 1 || n > 65535 || strings.ContainsAny(host, " \t\n\"'\\#") {
@@ -99,6 +104,15 @@ func (p Plan) Config() (string, error) {
 	send := ""
 	if p.Proxy {
 		send = " send-proxy-v2"
+	}
+	door := ""
+	if p.Door != "" {
+		door = `
+# The partner test door: always the new settings, window or not. It never touches your live clients.
+frontend test_door
+    bind ` + p.Door + `
+    default_backend new_settings
+`
 	}
 	// The lookahead needs PCRE, which every packaged HAProxy has. be2hex keeps the numbers apart, and the regsub drops the random filler browsers add.
 	field := func(name string) string {
@@ -167,5 +181,5 @@ backend old_settings
     server old %[4]s%[12]s
 backend new_settings
     server new %[5]s%[12]s
-`, p.Dir, socket, p.Listen, p.Old, p.New, field("cipherlist"), field("supported_groups"), field("sigalgs"), StateReady, StatePassed, StateTried, send), nil
+%[13]s`, p.Dir, socket, p.Listen, p.Old, p.New, field("cipherlist"), field("supported_groups"), field("sigalgs"), StateReady, StatePassed, StateTried, send, door), nil
 }

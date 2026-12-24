@@ -31,6 +31,9 @@ const (
 	HAProxy = "haproxy"
 	Envoy   = "envoy" // BoringSSL
 	Go      = "go"
+	Caddy   = "caddy" // decides like Go
+	SSH     = "ssh"   // OpenSSH, handled by the ssh package
+	AWS     = "aws"   // load balancers, predicted from their published policies
 )
 
 // Settings is everything about a server that decides whether a client gets in.
@@ -98,6 +101,12 @@ type Outcome struct {
 	Cipher  uint16 `json:"cipher,omitempty"`
 	Group   uint16 `json:"group,omitempty"`
 	Cert    string `json:"cert,omitempty"`
+
+	// For SSH, which uses names and not numbers.
+	Kex     string `json:"kex,omitempty"`
+	HostKey string `json:"hostKey,omitempty"`
+	Enc     string `json:"enc,omitempty"`
+	MAC     string `json:"mac,omitempty"`
 }
 
 func has(list []uint16, v uint16) bool { return slices.Contains(list, v) }
@@ -123,6 +132,11 @@ func classical(g uint16) bool {
 
 // Predict says what the server would answer.
 func Predict(c *hello.Shape, s *Settings) Outcome {
+	if s.Family == Caddy {
+		one := *s
+		one.Family = Go
+		s = &one
+	}
 	if s.Family == HAProxy {
 		one := *s
 		if len(s.Certs) > 1 {
@@ -201,9 +215,14 @@ func haproxyCert(c *hello.Shape, s *Settings) string {
 func predict13(c *hello.Shape, s *Settings) Outcome {
 	out := Outcome{Version: names.TLS13}
 	no := func(w Why) Outcome { out.Why = w; return out }
-	if s.ServerOrder {
+	switch {
+	case s.Family == Go && goWantsChacha(c.Ciphers):
+		out.Cipher = first([]uint16{0x1303, 0x1301, 0x1302}, c.Ciphers)
+	case s.Family == Go:
+		out.Cipher = first([]uint16{0x1301, 0x1302, 0x1303}, c.Ciphers)
+	case s.ServerOrder:
 		out.Cipher = first(s.Ciphers13, c.Ciphers)
-	} else {
+	default:
 		out.Cipher = first(c.Ciphers, s.Ciphers13)
 	}
 	if out.Cipher == 0 {
@@ -405,7 +424,11 @@ func predictGo12(c *hello.Shape, s *Settings, version uint16) Outcome {
 		cert = s.Certs[i]
 	}
 	out.Why = WhyCipher
-	for _, code := range goPreference {
+	order := goPreference
+	if goWantsChacha(c.Ciphers) {
+		order = chachaFirst(order)
+	}
+	for _, code := range order {
 		if !has(s.Ciphers, code) || !usable(cert, code) {
 			continue
 		}
@@ -421,6 +444,17 @@ func predictGo12(c *hello.Shape, s *Settings, version uint16) Outcome {
 		return out
 	}
 	return out
+}
+
+// goWantsChacha follows crypto/tls, which puts ChaCha20 first unless the first suite it knows in the client's
+// list is AES-GCM. It takes that as a sign of a processor that is slow at AES.
+func goWantsChacha(client []uint16) bool {
+	for _, code := range client {
+		if has(goPreference, code) || code>>8 == 0x13 || code == 0xC012 || code == 0x000A {
+			return !any_([]uint16{0xC02F, 0xC030, 0xC02B, 0xC02C, 0x1301, 0x1302}, code)
+		}
+	}
+	return true
 }
 
 var goPreference = []uint16{0xC02F, 0xC02B, 0xC030, 0xC02C, 0xCCA8, 0xCCA9, 0xC009, 0xC013, 0xC00A, 0xC014, 0x009C, 0x009D, 0x002F, 0x0035, 0xC023, 0xC027, 0x003C}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/AyushCoder9/curvefew/internal/names"
 	"github.com/AyushCoder9/curvefew/internal/rules"
+	"github.com/AyushCoder9/curvefew/internal/ssh"
 	"github.com/AyushCoder9/curvefew/internal/verdict"
 )
 
@@ -31,6 +32,13 @@ func Clean(s string) string {
 func short(o rules.Outcome) string {
 	if !o.OK {
 		return "refused"
+	}
+	if o.Kex != "" {
+		x := "SSH, " + ssh.Short(o.Kex)
+		if ssh.PostQuantum(o.Kex) {
+			x += " (post-quantum)"
+		}
+		return x
 	}
 	x := exchange(o)
 	if names.PostQuantum(o.Group) {

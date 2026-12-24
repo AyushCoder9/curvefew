@@ -14,6 +14,7 @@ import (
 	"github.com/AyushCoder9/curvefew/internal/nginx"
 	"github.com/AyushCoder9/curvefew/internal/report"
 	"github.com/AyushCoder9/curvefew/internal/rules"
+	"github.com/AyushCoder9/curvefew/internal/ssh"
 	"github.com/AyushCoder9/curvefew/internal/verdict"
 )
 
@@ -32,9 +33,6 @@ func algorithm(ref, name, primitive string, level int, props ...m) m {
 
 // Write returns the document.
 func Write(sites []nginx.Site, clients []report.Client, version string) ([]byte, error) {
-	id := make([]byte, 16)
-	rand.Read(id)
-	id[6], id[8] = id[6]&15|64, id[8]&63|128
 	var parts []m
 	for i, s := range sites {
 		received := map[uint16]int{}
@@ -85,6 +83,50 @@ func Write(sites []nginx.Site, clients []report.Client, version string) ([]byte,
 				"properties":       []m{prop("clients-that-connect", fmt.Sprint(in)), prop("clients-tested", fmt.Sprint(len(clients)))}})
 		}
 	}
+	return document(parts, version)
+}
+
+// WriteSSH returns the same for an SSH server.
+func WriteSSH(s *ssh.Settings, clients []*ssh.Shape, version string) ([]byte, error) {
+	in, received := 0, map[string]int{}
+	for _, c := range clients {
+		if o := ssh.Predict(c, s); o.OK {
+			in++
+			for _, a := range []string{o.Kex, o.HostKey, o.Enc, o.MAC} {
+				received[a]++
+			}
+		}
+	}
+	var parts []m
+	var refs []string
+	for _, l := range []struct {
+		kind, primitive string
+		list            []string
+	}{{"kex", "key-agree", s.Kex}, {"hostkey", "signature", s.HostKeys}, {"cipher", "ae", s.Ciphers}, {"mac", "mac", s.MACs}} {
+		for _, a := range l.list {
+			ref, level, primitive := "ssh/"+l.kind+"/"+a, 0, l.primitive
+			switch {
+			case strings.HasPrefix(a, "mlkem1024"):
+				level, primitive = 5, "kem"
+			case strings.HasPrefix(a, "mlkem768"):
+				level, primitive = 3, "kem"
+			case ssh.PostQuantum(a): // NIST has not rated NTRU Prime
+				primitive = "kem"
+			}
+			refs = append(refs, ref)
+			parts = append(parts, algorithm(ref, a, primitive, level, prop("clients-that-receive-it", fmt.Sprint(received[a])), prop("clients-tested", fmt.Sprint(len(clients)))))
+		}
+	}
+	parts = append(parts, m{"type": "cryptographic-asset", "bom-ref": "ssh/protocol", "name": "SSH on port " + s.Port,
+		"cryptoProperties": m{"assetType": "protocol", "protocolProperties": m{"type": "ssh", "version": "2.0", "cryptoRefArray": refs}},
+		"properties":       []m{prop("clients-that-connect", fmt.Sprint(in)), prop("clients-tested", fmt.Sprint(len(clients)))}})
+	return document(parts, version)
+}
+
+func document(parts []m, version string) ([]byte, error) {
+	id := make([]byte, 16)
+	rand.Read(id)
+	id[6], id[8] = id[6]&15|64, id[8]&63|128
 	doc := m{"$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json", "bomFormat": "CycloneDX", "specVersion": "1.7", "version": 1,
 		"serialNumber": fmt.Sprintf("urn:uuid:%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]),
 		"metadata":     m{"timestamp": time.Now().UTC().Format(time.RFC3339), "tools": m{"components": []m{{"type": "application", "name": "curvefew", "version": version}}}},

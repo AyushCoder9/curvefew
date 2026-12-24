@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"math/rand"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/AyushCoder9/curvefew/internal/clients"
 	"github.com/AyushCoder9/curvefew/internal/hello"
 	"github.com/AyushCoder9/curvefew/internal/names"
+	"github.com/AyushCoder9/curvefew/internal/ssh"
 )
 
 func read(t *testing.T, name string) []Seen {
@@ -40,6 +42,24 @@ func TestKnownOutcomes(t *testing.T) {
 		if s.Finished != want[i] {
 			t.Errorf("connection %d: finished=%v", i, s.Finished)
 		}
+	}
+}
+
+// ssh.pcap was recorded from OpenSSH with known results: one connection got through, the server refused
+// one, the client rejected the host key once, and one more got through with other methods.
+func TestKnownSSH(t *testing.T) {
+	seen := read(t, "ssh.pcap")
+	want := []bool{true, false, false, true}
+	if len(seen) != len(want) {
+		t.Fatalf("saw %d connections, want %d", len(seen), len(want))
+	}
+	for i, s := range seen {
+		if s.SSH == nil || s.Finished != want[i] || !strings.HasPrefix(s.SSH.Name(), "OpenSSH 10.") {
+			t.Errorf("connection %d: %+v", i, s)
+		}
+	}
+	if !ssh.PostQuantum(seen[0].SSH.Kex[0]) || seen[3].SSH.Ciphers[0] != "aes256-ctr" {
+		t.Errorf("offers %+v and %+v", seen[0].SSH, seen[3].SSH)
 	}
 }
 
@@ -142,7 +162,7 @@ func TestReassembly(t *testing.T) {
 }
 
 func FuzzFile(f *testing.F) {
-	for _, n := range []string{"tcp.pcap", "http3.pcap"} {
+	for _, n := range []string{"tcp.pcap", "http3.pcap", "ssh.pcap"} {
 		b, err := os.ReadFile("testdata/" + n)
 		if err != nil {
 			f.Fatal(err)
@@ -158,6 +178,7 @@ func FuzzPacket(f *testing.F) {
 	h, _ := os.ReadFile("testdata/rfc9001-client-initial.hex")
 	p, _ := hex.DecodeString(string(bytes.TrimSpace(h)))
 	f.Add(udp(p))
+	f.Add(tcp(1, flagACK, []byte("SSH-2.0-x\r\n\x00\x00\x00\x0c\x0a\x15")))
 	f.Add(tcp(1, flagACK, []byte{22, 3, 1, 0, 5, 1, 0, 0, 1, 0}))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		tr := NewTracker(nil, func(Seen) {})

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Encryption review, {{.Made}}</title>
+<style>
+  body { font: 16px/1.55 system-ui, sans-serif; color: #12303a; background: #fff; max-width: 62rem; margin: 2.5rem auto; padding: 0 1.25rem; }
+  h1 { font-size: 1.9rem; line-height: 1.2; margin: 0 0 .5rem; }
+  h2 { margin: 2.5rem 0 .5rem; font-size: 1.3rem; }
+  h3 { margin: 1.75rem 0 .5rem; font-size: 1.05rem; }
+  table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+  th, td { text-align: left; vertical-align: top; padding: .4rem .75rem .4rem 0; border-bottom: 1px solid #c9d5d3; }
+  td.n { white-space: nowrap; }
+  .wide { overflow-x: auto; }
+  .ask { border: 1px dashed #a63f1c; padding: .75rem 1rem; margin: 1rem 0; }
+  .ask b { color: #a63f1c; }
+  .line { border-bottom: 1px solid #12303a; min-height: 1.6rem; margin-top: .75rem; }
+  code { font-size: .92em; overflow-wrap: anywhere; }
+  @media print { body { margin: 0; max-width: none; font-size: 11pt; } tr, .ask { break-inside: avoid; } }
+</style>
+<h1>Encryption review of {{len .Sites}} server{{if ne (len .Sites) 1}}s{{end}}</h1>
+<p>Made on {{.Made}} with Curvefew {{.Version}}{{if .By}}, reviewed by {{.By}}{{end}}. Every file in this pack is covered by the signature in <code>SHA256SUMS.signed.json</code>, made with key <code>{{.Key}}</code>.</p>
+<p>It gathers evidence for PCI DSS requirement 12.3.3, which asks for a documented review of the cipher suites and protocols in use at least once every 12 months. It covers only the config files listed here. It doesn't decide whether you comply. That is for you and your assessor.</p>
+
+<h2>1. What is in use, why and where</h2>
+{{range .Sites}}
+<h3>{{.Name}}</h3>
+<p>From <code>{{.File}}</code> on {{.Server}}. {{.Connect}} of {{.Clients}} known kinds of client can connect.</p>
+{{if .Purpose}}<p>Purpose: {{.Purpose}}</p>{{else}}<div class="ask"><b>To fill in:</b> what this server is for, and which systems depend on it.<div class="line"></div></div>{{end}}
+<div class="wide"><table>
+<tr><th scope="col">Type</th><th scope="col">Allowed</th><th scope="col">Kinds of client that receive it</th><th scope="col">Needs attention</th></tr>
+{{range .Items}}<tr><td class="n">{{kind .Kind}}</td><td><code>{{.Name}}</code></td><td>{{.Used}}</td><td>{{.Note}}</td></tr>
+{{end}}</table></div>
+{{if .Unused}}<p>Nobody depends on these, and each can be removed by itself: {{join .Unused ", "}}.</p>{{end}}
+{{end}}
+<p>Machine-readable copies are in <code>inventory/</code>, in CycloneDX 1.7 format. "Kinds of client" are predictions for the clients in your recording, or for Curvefew's built-in programs if you gave none.</p>
+
+<h2>2. Watching for changes in the industry</h2>
+<p>{{.Flagged}} allowed setting{{if ne .Flagged 1}}s need{{else}} needs{{end}} attention in the tables above. The notes rely on RFC 8996 for TLS 1.0 and 1.1, and on NIST IR 8547 (initial public draft, November 2024) for the quantum dates, which may still change.</p>
+<div class="ask"><b>To fill in:</b> who follows these changes, where they look, and when they last did.<div class="line"></div><div class="line"></div></div>
+
+<h2>3. How you respond</h2>
+{{if .Records}}<p>These changes were rehearsed before they were made. Both signatures on every record were checked while making this pack.</p>
+<div class="wide"><table>
+<tr><th scope="col">Date</th><th scope="col">Settings</th><th scope="col">Result</th><th scope="col">Signed with</th></tr>
+{{range .Records}}<tr><td class="n">{{.When}}</td><td>{{.About}}</td><td>{{.Result}}</td><td><code>{{.Key}}</code></td></tr>
+{{end}}</table></div>
+<p>Each record is in <code>records/</code>. Check one with <code>curvefew verify</code>. Compare the key with the one your team publishes, because a signature only shows that a record hasn't changed.</p>
+{{else}}<p>No signed rehearsals were given. Make them with <code>curvefew rehearse --sign</code> and add them with <code>--records</code>.</p>{{end}}
+{{if .Exceptions}}<h3>Accepted for now</h3>
+<div class="wide"><table>
+<tr><th scope="col">Client</th><th scope="col">Allowed problem</th><th scope="col">Until</th><th scope="col">Reason</th></tr>
+{{range .Exceptions}}<tr><td>{{.Client}}</td><td>{{.Allow}}</td><td class="n">{{.Until}}</td><td>{{.Why}}</td></tr>
+{{end}}</table></div>{{end}}
+<div class="ask"><b>To fill in:</b> the plan and dates for replacing each setting that needs attention, and who owns it.<div class="line"></div><div class="line"></div></div>
+
+<h2>Sign-off</h2>
+<div class="ask"><b>To fill in:</b> name, role and date of the person who approves this review.<div class="line"></div></div>
+</html>

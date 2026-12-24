@@ -19,7 +19,9 @@ import (
 	"github.com/AyushCoder9/curvefew/internal/recording"
 	"github.com/AyushCoder9/curvefew/internal/rehearse"
 	"github.com/AyushCoder9/curvefew/internal/report"
+	"github.com/AyushCoder9/curvefew/internal/ring"
 	"github.com/AyushCoder9/curvefew/internal/rules"
+	"github.com/AyushCoder9/curvefew/internal/ssh"
 	"github.com/AyushCoder9/curvefew/internal/verdict"
 )
 
@@ -43,7 +45,7 @@ type common struct {
 
 func (c *common) add(f *flag.FlagSet) {
 	c.certs = pairs{}
-	f.StringVar(&c.server, "server", "", "nginx, haproxy or envoy (default: guess from the file)")
+	f.StringVar(&c.server, "server", "", "nginx, haproxy, envoy, caddy, ssh or aws (default: guess from the file)")
 	f.StringVar(&c.image, "image", "", "the server version you run, as a Docker image, such as nginx:1.30")
 	f.StringVar(&c.clients, "clients", "", "your recording (default: the built-in programs)")
 	f.BoolVar(&c.rulesOnly, "rules-only", false, "predict without starting the real server")
@@ -52,31 +54,43 @@ func (c *common) add(f *flag.FlagSet) {
 }
 
 func (c *common) options(file, text string) (rehearse.Options, error) {
-	o := rehearse.Options{Family: c.server, Image: c.image, RulesOnly: c.rulesOnly, Certs: c.certs, Dir: filepath.Dir(file)}
+	dir := filepath.Dir(file)
+	o := rehearse.Options{Family: c.server, Image: c.image, RulesOnly: c.rulesOnly, Certs: c.certs, Dir: dir, Before: rehearse.From(dir), After: rehearse.From(dir)}
 	if o.Family == "" {
 		o.Family = rehearse.Guess(file, text)
 	}
-	if !slices.Contains([]string{rules.NGINX, rules.HAProxy, rules.Envoy}, o.Family) {
+	if !slices.Contains(rehearse.Families, o.Family) {
 		return o, fmt.Errorf("Curvefew does not know the server %q", o.Family)
 	}
-	var err error
-	o.Clients, err = loadClients(c.clients, nil, c.everyone)
-	return o, err
+	return o, fillClients(&o, c.clients, nil, c.everyone)
 }
 
-func loadClients(path string, partners map[string]string, everyone bool) ([]report.Client, error) {
+// fillClients loads the clients that speak the protocol of the config.
+func fillClients(o *rehearse.Options, path string, partners map[string]string, everyone bool) error {
 	if path == "" {
-		return report.Lab(), nil
+		o.Clients, o.SSH = report.Lab(), report.SSHLab()
+		return nil
 	}
 	rec, err := recording.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	list, skipped := rec.Report(partners, everyone)
-	if len(list) == 0 {
-		return nil, fmt.Errorf("%s has no client that finished a connection. Add --everyone to include the other %d", path, skipped)
+	n, skipped := 0, 0
+	if o.Family == rules.SSH {
+		o.SSH, skipped = rec.ReportSSH(everyone)
+		n = len(o.SSH)
+	} else {
+		o.Clients, skipped = rec.Report(partners, everyone)
+		n = len(o.Clients)
 	}
-	return list, nil
+	if n == 0 {
+		what := "TLS"
+		if o.Family == rules.SSH {
+			what = "SSH"
+		}
+		return fmt.Errorf("%s has no %s client that finished a connection. Add --everyone to include the other %d", path, what, skipped)
+	}
+	return nil
 }
 
 const maxConfig = 1 << 20
@@ -101,6 +115,7 @@ func cmdRehearse(ctx context.Context, args []string) error {
 	asMarkdown := f.Bool("markdown", false, "print the pull request comment")
 	sign := f.String("sign", "", "write a signed record to this file")
 	send := f.Bool("send", false, "also put the result on your dashboard (see connect)")
+	seenLive := f.String("seen-live", "", "results of a live window on this new config, from ring start --results")
 	plain, err := parse(f, args)
 	if err != nil {
 		return err
@@ -120,9 +135,17 @@ func cmdRehearse(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	o.Before = rehearse.From(filepath.Dir(plain[0]))
 	rs, err := rehearse.Run(ctx, before, after, o)
 	if err != nil {
 		return err
+	}
+	if *seenLive != "" {
+		l, err := openLive(*seenLive, after)
+		if err != nil {
+			return err
+		}
+		report.SeenLive(rs, func(s *hello.Shape) bool { return l.Passed[ring.ShapeKey(s)] > 0 }, o.Clients)
 	}
 	switch {
 	case *asJSON:
@@ -241,14 +264,14 @@ func cmdStrictest(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if o.Family == rules.SSH {
+		return strictestSSH(text, o, *lose)
+	}
 	sites, err := o.Parse(text)
 	if err != nil {
 		return err
 	}
-	var shapes []*hello.Shape
-	for _, x := range o.Clients {
-		shapes = append(shapes, x.Shape)
-	}
+	shapes := shapesOf(o)
 	for _, s := range sites {
 		start := time.Now()
 		got := verdict.Strictest(shapes, s.Settings, *lose)
@@ -266,6 +289,86 @@ func cmdStrictest(_ context.Context, args []string) error {
 			fmt.Printf("\n  %s\n", strings.ReplaceAll(lines(got.Settings), "\n", "\n  "))
 		}
 	}
+	return nil
+}
+
+func shapesOf(o rehearse.Options) (out []*hello.Shape) {
+	for _, x := range o.Clients {
+		out = append(out, x.Shape)
+	}
+	return out
+}
+
+func sshShapes(o rehearse.Options) (out []*ssh.Shape) {
+	for _, x := range o.SSH {
+		out = append(out, x.Shape)
+	}
+	return out
+}
+
+func strictestSSH(text string, o rehearse.Options, lose int) error {
+	s, err := ssh.Read(text, o.Image, o.After)
+	if err != nil {
+		return err
+	}
+	shapes := sshShapes(o)
+	got, lost := ssh.Strictest(shapes, *s, lose)
+	fmt.Printf("\n%s\n  Locks out %d of %d clients.\n\n", bold("SSH on port "+s.Port), lost, len(shapes))
+	for _, l := range []struct {
+		name string
+		list []string
+	}{{"KexAlgorithms", got.Kex}, {"HostKeyAlgorithms", got.HostKeys}, {"Ciphers", got.Ciphers}, {"MACs", got.MACs}} {
+		fmt.Printf("  %s %s\n", l.name, strings.Join(l.list, ","))
+	}
+	return nil
+}
+
+func cmdUnused(_ context.Context, args []string) error {
+	f := flags("unused", "List the settings that none of your clients needs. Removing any one of them changes nothing for them.")
+	var c common
+	c.add(f)
+	plain, err := parse(f, args)
+	if err != nil {
+		return err
+	}
+	if len(plain) != 1 {
+		return errors.New("unused needs one config")
+	}
+	text, err := readConfig(plain[0])
+	if err != nil {
+		return err
+	}
+	o, err := c.options(plain[0], text)
+	if err != nil {
+		return err
+	}
+	say := func(site string, total int, list []verdict.Change) {
+		fmt.Printf("\n%s\n%d of %d settings are needed by nobody.\n", bold(report.Clean(site)), len(list), total)
+		for _, x := range list {
+			v := x.Value
+			if x.Kind == "certificate" {
+				v = verdict.CertName(v)
+			}
+			fmt.Printf("  %-15s %s\n", strings.ToLower(kindName(x.Kind)), v)
+		}
+	}
+	if o.Family == rules.SSH {
+		s, err := ssh.Read(text, o.Image, o.After)
+		if err != nil {
+			return err
+		}
+		say("SSH on port "+s.Port, len(s.Kex)+len(s.HostKeys)+len(s.Ciphers)+len(s.MACs), ssh.Unused(sshShapes(o), *s))
+	} else {
+		sites, err := o.Parse(text)
+		if err != nil {
+			return err
+		}
+		for _, x := range sites {
+			s := x.Settings
+			say(x.Name, len(s.Versions)+len(s.Groups)+len(s.Ciphers)+len(s.Certs), verdict.Unused(shapesOf(o), s))
+		}
+	}
+	fmt.Println("\nEach one is safe to remove by itself. If you remove several, rehearse the result. A client you have not recorded may still need one.")
 	return nil
 }
 
@@ -316,15 +419,26 @@ func cmdInventory(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	sites, err := o.Parse(text)
-	if err != nil {
-		return err
-	}
-	b, err := cbom.Write(sites, o.Clients, version)
+	b, err := inventory(text, o)
 	if err == nil {
 		_, err = os.Stdout.Write(append(b, '\n'))
 	}
 	return err
+}
+
+func inventory(text string, o rehearse.Options) ([]byte, error) {
+	if o.Family == rules.SSH {
+		s, err := ssh.Read(text, o.Image, o.After)
+		if err != nil {
+			return nil, err
+		}
+		return cbom.WriteSSH(s, sshShapes(o), version)
+	}
+	sites, err := o.Parse(text)
+	if err != nil {
+		return nil, err
+	}
+	return cbom.Write(sites, o.Clients, version)
 }
 
 /* ---------- printing ---------- */
@@ -380,11 +494,20 @@ func show(rs []report.Report, o rehearse.Options) {
 		if shown > 25 {
 			fmt.Printf("  and %d more. Use --json to see them all.\n", shown-25)
 		}
+		live := 0
+		for _, x := range r.Rows {
+			if x.Evidence == report.Live {
+				live++
+			}
+		}
+		if live > 0 {
+			fmt.Printf("  %s already got through a real live window with these settings.\n", plural(live, "client", "clients"))
+		}
 		if surprises > 0 {
 			fmt.Printf("  The real server surprised the quick prediction %d times. Its answers are the ones shown.\n", surprises)
 		}
 	}
-	if o.RulesOnly {
+	if o.RulesOnly && o.Family != rules.AWS {
 		fmt.Println("\nThese are predictions. Leave out --rules-only to ask the real server.")
 	}
 	fmt.Println()

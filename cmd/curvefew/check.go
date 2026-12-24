@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/AyushCoder9/curvefew/internal/nginx"
 	"github.com/AyushCoder9/curvefew/internal/project"
 	"github.com/AyushCoder9/curvefew/internal/rehearse"
 	"github.com/AyushCoder9/curvefew/internal/report"
@@ -25,6 +28,24 @@ func git(ctx context.Context, args ...string) (string, error) {
 		return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(bad.String()))
 	}
 	return string(out), nil
+}
+
+// atCommit finds included files as they were at a commit.
+func atCommit(ctx context.Context, commit, dir string) nginx.Include {
+	return rehearse.Pick(func(pattern string) ([]string, error) {
+		out, err := git(ctx, "ls-tree", "-r", "--name-only", commit, "--", "./"+dir+"/")
+		if err != nil {
+			return nil, err
+		}
+		var names []string
+		for _, n := range strings.Split(strings.TrimSpace(out), "\n") {
+			n = strings.TrimPrefix(n, path.Clean(dir)+"/")
+			if ok, _ := path.Match(pattern, n); ok && n != "" {
+				names = append(names, n)
+			}
+		}
+		return names, nil
+	}, func(name string) (string, error) { return git(ctx, "show", commit+":./"+path.Join(dir, name)) })
 }
 
 func cmdCheck(ctx context.Context, args []string) error {
@@ -51,10 +72,6 @@ func cmdCheck(ctx context.Context, args []string) error {
 	if _, err := git(ctx, "rev-parse", "--verify", *base+"^{commit}"); err != nil {
 		return fmt.Errorf("cannot find %s here. In CI, check out with full history", *base)
 	}
-	clients, err := loadClients(p.Clients, p.Partners, false)
-	if err != nil {
-		return err
-	}
 	var all []report.Report
 	var notes []string
 	settings := ""
@@ -68,13 +85,20 @@ func cmdCheck(ctx context.Context, args []string) error {
 			notes = append(notes, fmt.Sprintf("%s is new, so there is nothing to compare it with.", c.Path))
 			was = now
 		}
-		if was == now && err == nil {
+		o := rehearse.Options{Family: c.Server, Image: c.Image, RulesOnly: *rulesOnly, Certs: p.Certs, Dir: ".", Before: atCommit(ctx, *base, path.Dir(c.Path)), After: rehearse.From(filepath.Dir(c.Path))}
+		if err != nil {
+			o.Before = o.After
+		}
+		parts := rehearse.Parts(now, o.After)
+		if was == now && err == nil && slices.Equal(parts, rehearse.Parts(was, o.Before)) {
 			notes = append(notes, c.Path+" did not change.")
 			continue
 		}
-		o := rehearse.Options{Family: c.Server, Image: c.Image, RulesOnly: *rulesOnly, Certs: p.Certs, Dir: ".", Clients: clients}
 		if o.Family == "" {
 			o.Family = rehearse.Guess(c.Path, now)
+		}
+		if err := fillClients(&o, p.Clients, p.Partners, false); err != nil {
+			return err
 		}
 		rs, err := rehearse.Run(ctx, was, now, o)
 		if err != nil {
@@ -82,6 +106,9 @@ func cmdCheck(ctx context.Context, args []string) error {
 		}
 		all = append(all, rs...)
 		settings += now
+		for _, part := range parts {
+			settings += part.Text
+		}
 	}
 	// A pull request can edit its own rules, so say so where the reviewer will see it.
 	if now, err := os.ReadFile(project.Name); err == nil {
@@ -106,11 +133,11 @@ func cmdCheck(ctx context.Context, args []string) error {
 	list("Allowed by an exception", allowed)
 	list("Exceptions that have run out", expired)
 	fmt.Print(text)
-	for _, path := range []string{*out, os.Getenv("GITHUB_STEP_SUMMARY")} {
-		if path == "" {
+	for _, file := range []string{*out, os.Getenv("GITHUB_STEP_SUMMARY")} {
+		if file == "" {
 			continue
 		}
-		w, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		w, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 		if err != nil {
 			return err
 		}

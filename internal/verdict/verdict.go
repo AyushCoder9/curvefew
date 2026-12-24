@@ -32,6 +32,7 @@ const (
 	LossVersion Loss = "version"
 	LossCipher  Loss = "cipher"
 	LossCert    Loss = "certificate"
+	LossKex     Loss = "key-exchange" // SSH only
 )
 
 // Result is the verdict for one client.
@@ -108,6 +109,14 @@ func (c Change) String() string {
 		return "also serve a " + CertName(c.Value) + " certificate"
 	case "cipher":
 		return "add the cipher " + c.Value
+	case "ssh-kex":
+		return "add " + c.Value + " to KexAlgorithms"
+	case "ssh-host-key":
+		return "offer a host key for " + c.Value
+	case "ssh-cipher":
+		return "add " + c.Value + " to Ciphers"
+	case "ssh-mac":
+		return "add " + c.Value + " to MACs"
 	}
 	return "add @SECLEVEL=0 to ssl_ciphers"
 }

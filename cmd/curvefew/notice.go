@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -47,12 +48,13 @@ func cmdNotice(ctx context.Context, args []string) error {
 		return err
 	}
 	if p, err := project.Load(project.Name); err == nil && c.clients != "" {
-		if o.Clients, err = loadClients(c.clients, p.Partners, c.everyone); err != nil {
+		if err = fillClients(&o, c.clients, p.Partners, c.everyone); err != nil {
 			return err
 		}
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	o.Before = rehearse.From(filepath.Dir(plain[0]))
 	rs, err := rehearse.Run(ctx, before, after, o)
 	if err != nil {
 		return err

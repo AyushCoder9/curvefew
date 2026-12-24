@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/AyushCoder9/curvefew/internal/aws"
 	"github.com/AyushCoder9/curvefew/internal/box"
+	"github.com/AyushCoder9/curvefew/internal/caddy"
 	"github.com/AyushCoder9/curvefew/internal/certs"
 	"github.com/AyushCoder9/curvefew/internal/envoy"
 	"github.com/AyushCoder9/curvefew/internal/haproxy"
@@ -22,28 +25,45 @@ import (
 	"github.com/AyushCoder9/curvefew/internal/nginx"
 	"github.com/AyushCoder9/curvefew/internal/report"
 	"github.com/AyushCoder9/curvefew/internal/rules"
+	"github.com/AyushCoder9/curvefew/internal/ssh"
 )
 
 // Options for a rehearsal.
 type Options struct {
-	Family    string            // nginx, haproxy or envoy. Empty means guess from the text
+	Family    string            // nginx, haproxy, envoy, caddy or ssh. Empty means guess from the text
 	Image     string            // the server version to run, as a Docker image
 	RulesOnly bool              // skip the real server
 	Certs     map[string]string // certificate path to kind, for files we cannot read
 	Dir       string            // where relative certificate paths start
 	Clients   []report.Client
+	SSH       []report.SSHClient
+	Before    nginx.Include // finds the files the old and the new config include. Nil means they are not read
+	After     nginx.Include
 }
+
+// Families are the servers we know.
+var Families = []string{rules.NGINX, rules.HAProxy, rules.Envoy, rules.Caddy, rules.SSH, rules.AWS}
+
+var sshText = regexp.MustCompile(`(?im)^[ \t]*(kexalgorithms|hostkeyalgorithms|hostkey|permitrootlogin|authorizedkeysfile)[ \t=]`)
 
 // Guess tells which server a config is for.
 func Guess(name, text string) string {
 	base := strings.ToLower(filepath.Base(name))
 	switch {
+	case strings.Contains(base, "sshd"):
+		return rules.SSH
+	case strings.Contains(base, "caddy"):
+		return rules.Caddy
 	case strings.Contains(base, "haproxy"):
 		return rules.HAProxy
 	case strings.Contains(base, "envoy"):
 		return rules.Envoy
 	case strings.Contains(base, "nginx"):
 		return rules.NGINX
+	case aws.Name.MatchString(text):
+		return rules.AWS
+	case sshText.MatchString(text):
+		return rules.SSH
 	case strings.Contains(text, "static_resources"):
 		return rules.Envoy
 	case strings.Contains(text, "\n  bind ") || strings.Contains(text, "\n    bind ") || strings.Contains(text, "ssl-default-bind"):
@@ -100,8 +120,10 @@ func readPublic(file string) ([]byte, error) {
 	}
 }
 
-// Parse reads a config of any supported server.
-func (o Options) Parse(text string) ([]nginx.Site, error) {
+// Parse reads a config of any supported server but SSH.
+func (o Options) Parse(text string) ([]nginx.Site, error) { return o.parse(text, o.After) }
+
+func (o Options) parse(text string, include nginx.Include) ([]nginx.Site, error) {
 	var sites []nginx.Site
 	var err error
 	switch o.Family {
@@ -109,8 +131,14 @@ func (o Options) Parse(text string) ([]nginx.Site, error) {
 		sites, err = haproxy.Parse(text, o.Kind)
 	case rules.Envoy:
 		sites, err = envoy.Parse(text, o.Kind)
+	case rules.Caddy:
+		sites, err = caddy.Parse(text, o.Kind, include)
+	case rules.AWS:
+		sites, err = aws.Parse(text, o.Kind)
+	case rules.SSH:
+		return nil, errors.New("this does not work for SSH")
 	default:
-		sites, err = nginx.Parse(text, o.Kind)
+		sites, err = nginx.ParseWith(text, o.Kind, include)
 	}
 	if err == nil && len(sites) == 0 {
 		err = errors.New("no site in this file terminates TLS")
@@ -131,10 +159,14 @@ func (o Options) start(ctx context.Context, sites []nginx.Site) (*running, error
 	r := &running{sites: sites}
 	var text string
 	switch o.Family {
-	case rules.HAProxy, rules.Envoy:
-		text, _ = haproxy.Render(sites, firstPort)
-		if o.Family == rules.Envoy {
+	case rules.HAProxy, rules.Envoy, rules.Caddy:
+		switch o.Family {
+		case rules.HAProxy:
+			text, _ = haproxy.Render(sites, firstPort)
+		case rules.Envoy:
 			text, _ = envoy.Render(sites, firstPort)
+		default:
+			text = caddy.Render(sites, firstPort, certs.Host)
 		}
 		for i := range sites {
 			r.port, r.host = append(r.port, firstPort+i), append(r.host, certs.Host)
@@ -168,11 +200,17 @@ func (r *running) ask(ctx context.Context, site int, c *hello.Shape) (rules.Outc
 
 // Run compares two versions of a config. Sites are matched by name and port.
 func Run(ctx context.Context, before, after string, o Options) ([]report.Report, error) {
-	was, err := o.Parse(before)
+	if o.Family == rules.SSH {
+		return o.runSSH(ctx, before, after)
+	}
+	if o.Family == rules.AWS { // nobody but AWS can run these
+		o.RulesOnly = true
+	}
+	was, err := o.parse(before, o.Before)
 	if err != nil {
 		return nil, fmt.Errorf("the old file: %w", err)
 	}
-	now, err := o.Parse(after)
+	now, err := o.parse(after, o.After)
 	if err != nil {
 		return nil, fmt.Errorf("the new file: %w", err)
 	}
@@ -195,10 +233,7 @@ func Run(ctx context.Context, before, after string, o Options) ([]report.Report,
 			return nil, err
 		}
 	}
-	server := o.Family
-	if o.Image != "" {
-		server = o.Image
-	}
+	server := o.server()
 	var out []report.Report
 	for i, n := range now {
 		j := slices.IndexFunc(was, func(w nginx.Site) bool { return w.Name == n.Name && w.Listen[0] == n.Listen[0] })
@@ -231,6 +266,77 @@ func Run(ctx context.Context, before, after string, o Options) ([]report.Report,
 		}
 	}
 	return out, nil
+}
+
+func (o Options) server() string {
+	if o.Image != "" {
+		return o.Image
+	}
+	if o.Family == rules.SSH {
+		return "OpenSSH"
+	}
+	return o.Family
+}
+
+func (o Options) runSSH(ctx context.Context, before, after string) ([]report.Report, error) {
+	was, err := ssh.Read(before, o.Image, o.Before)
+	if err != nil {
+		return nil, fmt.Errorf("the old file: %w", err)
+	}
+	now, err := ssh.Read(after, o.Image, o.After)
+	if err != nil {
+		return nil, fmt.Errorf("the new file: %w", err)
+	}
+	var x, y report.SSHAsker
+	if !o.RulesOnly {
+		var s [2]*box.Server
+		var bad [2]error
+		var wg sync.WaitGroup
+		for i, settings := range []*ssh.Settings{was, now} {
+			wg.Go(func() {
+				s[i], bad[i] = box.Serve(ctx, rules.SSH, o.Image, settings.Render(firstPort), []int{firstPort})
+			})
+		}
+		wg.Wait()
+		for _, x := range s {
+			if x != nil {
+				defer x.Close()
+			}
+		}
+		if err := errors.Join(bad[:]...); err != nil {
+			if errors.Is(err, box.ErrNoDocker) {
+				return nil, box.ErrNoDocker
+			}
+			return nil, err
+		}
+		ask := func(s *box.Server) report.SSHAsker {
+			got := map[string]rules.Outcome{}
+			var mu sync.Mutex
+			var wg sync.WaitGroup
+			limit := make(chan struct{}, 16)
+			for _, c := range o.SSH {
+				wg.Go(func() {
+					limit <- struct{}{}
+					defer func() { <-limit }()
+					for range 3 {
+						if conn, err := s.Dial(ctx, firstPort); err == nil {
+							if a, err := ssh.Ask(conn, c.Shape); err == nil {
+								mu.Lock()
+								got[c.Shape.ID()] = a
+								mu.Unlock()
+								return
+							}
+						}
+						time.Sleep(50 * time.Millisecond)
+					}
+				})
+			}
+			wg.Wait()
+			return func(c *ssh.Shape) (rules.Outcome, bool) { a, ok := got[c.ID()]; return a, ok }
+		}
+		x, y = ask(s[0]), ask(s[1])
+	}
+	return []report.Report{report.BuildSSH("SSH on port "+now.Port, o.server(), o.SSH, *was, *now, x, y)}, nil
 }
 
 // once asks every distinct client in parallel and remembers the answers.

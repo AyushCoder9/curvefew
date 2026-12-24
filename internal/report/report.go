@@ -21,7 +21,23 @@ type Evidence string
 const (
 	Predicted Evidence = "predicted" // fast rules only
 	Rehearsed Evidence = "rehearsed" // a real server answered
+	Live      Evidence = "seen live" // the client got through a real live window
 )
+
+// SeenLive raises the evidence for clients that a live window on the same settings let through.
+func SeenLive(rs []Report, passed func(*hello.Shape) bool, cs []Client) {
+	seen := map[string]bool{}
+	for _, c := range cs {
+		seen[c.ID] = passed(c.Shape)
+	}
+	for _, r := range rs {
+		for i := range r.Rows {
+			if seen[r.Rows[i].ID] && r.Rows[i].After.OK {
+				r.Rows[i].Evidence = Live
+			}
+		}
+	}
+}
 
 // Client is one recorded program and how much traffic it stands for.
 type Client struct {
@@ -112,12 +128,16 @@ func Build(site string, server string, cs []Client, before, after rules.Settings
 		r.Counts[v.Kind]++
 		r.Rows = append(r.Rows, row)
 	}
+	r.finish(results)
+	return r
+}
+
+func (r *Report) finish(results []verdict.Result) {
 	slices.SortStableFunc(r.Rows, func(x, y Row) int {
 		return cmp.Or(rank(x.Kind)-rank(y.Kind), y.Count-x.Count)
 	})
 	r.Headline = verdict.Headline(results)
 	r.Blocked = r.Counts[verdict.LockedOut]+r.Counts[verdict.Weaker] > 0
-	return r
 }
 
 // settle takes the real answer, and borrows from the prediction only what the wire does not show.

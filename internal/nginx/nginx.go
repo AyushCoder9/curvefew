@@ -34,6 +34,12 @@ type Note struct {
 	Text string `json:"text"`
 }
 
+// File is one file of a config that is split over several.
+type File struct{ Name, Text string }
+
+// Include finds the files a config names in an include line, which may hold a pattern. None is not an error.
+type Include func(pattern string) ([]File, error)
+
 // CertKind tells what kind of key a certificate file holds.
 type CertKind func(path string) (string, error)
 
@@ -190,9 +196,63 @@ func all(ds []directive, name string) []directive {
 	return out
 }
 
+// Files that every nginx has and that hold nothing about encryption.
+var harmless = map[string]bool{"mime.types": true, "fastcgi_params": true, "fastcgi.conf": true, "proxy_params": true, "uwsgi_params": true, "scgi_params": true}
+
+// spread puts included files in place of the lines that name them. What could not be found stays.
+func spread(ds []directive, include Include, depth int) ([]directive, error) {
+	if depth > 16 {
+		return nil, fmt.Errorf("too many files include each other")
+	}
+	var out []directive
+	for _, d := range ds {
+		var err error
+		if d.kids, err = spread(d.kids, include, depth+1); err != nil {
+			return nil, err
+		}
+		if d.name != "include" || len(d.args) != 1 || include == nil {
+			out = append(out, d)
+			continue
+		}
+		files, err := include(d.args[0])
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", d.line, err)
+		}
+		if len(files) == 0 {
+			out = append(out, d)
+		}
+		for _, f := range files {
+			kids, err := lex(f.Text)
+			if err == nil {
+				kids, err = spread(kids, include, depth+1)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", f.Name, err)
+			}
+			out = append(out, relined(kids, d.line)...)
+		}
+	}
+	return out, nil
+}
+
+// relined points at the include line, because that is the line the person can see.
+func relined(ds []directive, line int) []directive {
+	for i := range ds {
+		ds[i].line = line
+		relined(ds[i].kids, line)
+	}
+	return ds
+}
+
 // Parse returns every TLS site in the file with the settings that really apply to it.
-func Parse(text string, kind CertKind) ([]Site, error) {
+func Parse(text string, kind CertKind) ([]Site, error) { return ParseWith(text, kind, nil) }
+
+// ParseWith also reads the files that this one includes.
+func ParseWith(text string, kind CertKind, include Include) ([]Site, error) {
 	top, err := lex(text)
+	if err == nil {
+		top, err = spread(top, include, 0)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -260,6 +320,11 @@ func Parse(text string, kind CertKind) ([]Site, error) {
 			return all(b.http, name)
 		}, kind); err != nil {
 			return nil, err
+		}
+		for _, d := range append(all(b.http, "include"), all(b.server, "include")...) {
+			if len(d.args) == 1 && !harmless[path.Base(d.args[0])] {
+				site.Notes = append(site.Notes, Note{d.line, "Nothing was found for include " + path.Base(d.args[0]) + ", so its settings are not part of this."})
+			}
 		}
 		sites = append(sites, site)
 		scopes = append(scopes, b)

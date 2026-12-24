@@ -23,6 +23,7 @@ import (
 	"github.com/AyushCoder9/curvefew/internal/names"
 	"github.com/AyushCoder9/curvefew/internal/proof"
 	"github.com/AyushCoder9/curvefew/internal/recording"
+	"github.com/AyushCoder9/curvefew/internal/ssh"
 )
 
 /* ---------- secrets that stay on this machine ---------- */
@@ -86,7 +87,7 @@ func cmdLogLine(_ context.Context, args []string) error {
 const starter = `# Curvefew rehearses these files whenever a pull request changes them.
 configs:
   - path: nginx.conf
-    server: nginx
+    server: nginx                  # or haproxy, envoy, caddy, ssh, aws
     image: nginx:1.31-alpine-slim   # the version you run
 
 # Your own clients, from: curvefew record access.log -o clients.json
@@ -171,8 +172,11 @@ func cmdRecord(ctx context.Context, args []string) error {
 			}
 			n := 0
 			packets, err := capture.File(b, capture.NewTracker(ports, func(s capture.Seen) {
+				if n++; s.SSH != nil {
+					rec.AddSSH(s.SSH, s.Finished, s.When)
+					return
+				}
 				rec.Add(s.Shape, "", s.Finished, false, s.When)
-				n++
 			}))
 			if err != nil {
 				return fmt.Errorf("%s: %w", name, err)
@@ -196,7 +200,13 @@ func cmdRecord(ctx context.Context, args []string) error {
 		return err
 	}
 	list, skipped := rec.Report(nil, false)
-	fmt.Printf("%s now has %s that connected.\n", *out, plural(len(list), "kind of client", "kinds of client"))
+	overSSH, more := rec.ReportSSH(false)
+	skipped += more
+	fmt.Printf("%s now has %s that connected", *out, plural(len(list), "kind of client", "kinds of client"))
+	if len(overSSH) > 0 {
+		fmt.Printf(", and %s", plural(len(overSSH), "kind of SSH client", "kinds of SSH client"))
+	}
+	fmt.Println(".")
 	if *send {
 		if err := sendClients(ctx, rec, *out); err != nil {
 			return err
@@ -276,6 +286,37 @@ func first(c net.Conn) (*hello.Shape, []byte, error) {
 	return nil, got, hello.ErrTooLong
 }
 
+// firstSSH answers with a version line, because SSH clients wait for one before they say what they can do.
+func firstSSH(c net.Conn, got []byte) (*ssh.Shape, error) {
+	_ = c.SetDeadline(time.Now().Add(8 * time.Second))
+	if _, err := io.WriteString(c, "SSH-2.0-curvefew\r\n"); err != nil {
+		return nil, err
+	}
+	var r ssh.Reader
+	buf := make([]byte, 4096)
+	for {
+		if err := r.Write(got); r.Shape != nil || err != nil {
+			return r.Shape, err
+		}
+		n, err := c.Read(buf)
+		if err != nil {
+			return nil, err
+		}
+		got = buf[:n]
+	}
+}
+
+func describeSSH(s *ssh.Shape) string {
+	b := bold(s.Name()) + "\n"
+	for _, l := range []struct {
+		label string
+		list  []string
+	}{{"Key exchange", s.Kex}, {"Host keys", s.HostKeys}, {"Ciphers", s.Ciphers}, {"MACs", s.MACs}} {
+		b += fmt.Sprintf("  %-13s %s\n", l.label, strings.Join(l.list, ", "))
+	}
+	return b
+}
+
 func cmdListen(ctx context.Context, args []string) error {
 	f := flags("listen", "Wait for programs to connect and show what each one offers. The connection is then closed.")
 	addr := f.String("on", "127.0.0.1:8443", "address to listen on")
@@ -295,7 +336,7 @@ func cmdListen(ctx context.Context, args []string) error {
 		return err
 	}
 	context.AfterFunc(ctx, func() { l.Close() })
-	fmt.Printf("Listening on %s. Try: curl https://%s\nPress Ctrl+C to stop.\n\n", *addr, *addr)
+	fmt.Printf("Listening on %s. Try: curl https://%s\nSSH clients work too. Press Ctrl+C to stop.\n\n", *addr, *addr)
 	var mu sync.Mutex
 	slots := make(chan struct{}, 64)
 	for {
@@ -309,15 +350,24 @@ func cmdListen(ctx context.Context, args []string) error {
 		slots <- struct{}{}
 		go func() {
 			defer func() { c.Close(); <-slots }()
-			s, _, err := first(c)
+			s, raw, err := first(c)
+			var over *ssh.Shape
+			if err != nil && strings.HasPrefix(string(raw), "SSH-") {
+				over, err = firstSSH(c, raw)
+			}
 			if err != nil {
 				return
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			fmt.Println(describe(s))
-			if *out != "" {
+			if over != nil {
+				fmt.Println(describeSSH(over))
+				rec.AddSSH(over, true, time.Now())
+			} else {
+				fmt.Println(describe(s))
 				rec.Add(s, "", true, false, time.Now())
+			}
+			if *out != "" {
 				if err := rec.Save(*out); err != nil {
 					fmt.Fprintln(os.Stderr, err)
 				}

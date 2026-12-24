@@ -35,12 +35,12 @@ func gate(t *testing.T, extra string, protected ...*hello.Shape) (*box.Server, C
 	if os.Getenv("CURVEFEW_DOCKER") == "" {
 		t.Skip("set CURVEFEW_DOCKER=1 to run against a real HAProxy")
 	}
-	p := Plan{Listen: "0.0.0.0:8443", Old: "127.0.0.1:8001", New: "127.0.0.1:8002", Socket: "ipv4@0.0.0.0:9999", Dir: "/box", Protected: protected}
+	p := Plan{Listen: "0.0.0.0:8443", Old: "127.0.0.1:8001", New: "127.0.0.1:8002", Door: "0.0.0.0:8444", Socket: "ipv4@0.0.0.0:9999", Dir: "/box", Protected: protected}
 	cfg, err := p.Config()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := box.Files(t.Context(), map[string]string{"haproxy.cfg": cfg + fmt.Sprintf(servers, extra), "curvefew.lua": Lua, "protected.lst": p.ProtectedList()}, []int{8443, 9999})
+	s, err := box.Files(t.Context(), map[string]string{"haproxy.cfg": cfg + fmt.Sprintf(servers, extra), "curvefew.lua": Lua, "protected.lst": p.ProtectedList()}, []int{8443, 8444, 9999})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +106,25 @@ func open(t *testing.T, c Control, w Window) (chan Count, context.CancelFunc) {
 	}()
 	time.Sleep(700 * time.Millisecond)
 	return done, stop
+}
+
+// Partners can try the new settings at any time, without a window and without using up a live try.
+func TestPartnerDoor(t *testing.T) {
+	s, c := gate(t, "")
+	for range 3 {
+		if got := ask(s.Address(8444), client(1, true)); got != "new" {
+			t.Errorf("a modern client got %q at the door", got)
+		}
+		if got := ask(s.Address(8444), client(1, false)); !strings.HasPrefix(got, "failed") {
+			t.Errorf("an old client got %q at the door", got)
+		}
+		if got := ask(s.Address(8443), client(1, false)); got != "old" {
+			t.Errorf("the live side answered %q", got)
+		}
+	}
+	if st, err := c.Status(t.Context()); err != nil || st.Tried+st.Passed != 0 {
+		t.Errorf("%+v %v", st, err)
+	}
 }
 
 func TestNobodyFailsTwice(t *testing.T) {

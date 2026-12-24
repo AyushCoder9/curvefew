@@ -25,6 +25,9 @@ import (
 // NGINXImage is used when the person does not name their own version.
 const NGINXImage = "nginx:1.31-alpine-slim"
 
+// SSHImage is OpenSSH's server. The project has no image of its own.
+const SSHImage = "linuxserver/openssh-server:version-10.3_p1-r2"
+
 // Server is a running container.
 type Server struct {
 	id    string
@@ -91,6 +94,21 @@ func Serve(ctx context.Context, family, image, config string, ports []int) (*Ser
 		}
 		return start(ctx, image, map[string]string{"envoy.json": config}, ports, []string{"envoy", "-c", "/box/envoy.json", "--log-level", "error", "--concurrency", "2", "--disable-hot-restart"})
 	}
+	switch family {
+	case rules.Caddy:
+		if image == "" {
+			image = "caddy:2-alpine"
+		}
+		// The packaged program carries a special permission, which a container without privileges refuses to run. A copy does not.
+		return start(ctx, image, map[string]string{"Caddyfile": config}, ports, []string{"sh", "-c", "cp $(command -v caddy) /exec/caddy && HOME=/tmp exec /exec/caddy run --config /box/Caddyfile --adapter caddyfile"})
+	case rules.SSH:
+		if image == "" {
+			image = SSHImage
+		}
+		// OpenSSH refuses keys that others can read, and must be started by its full path. Since 9.8 it also
+		// shuts out an address that keeps hanging up early, which is all we ever do. Older versions do not know that setting.
+		return start(ctx, image, map[string]string{"sshd_config": config}, ports, []string{"sh", "-c", "mkdir /tmp/keys && cp /box/ssh/* /tmp/keys/ && chmod 600 /tmp/keys/* && S=$(command -v sshd.pam || command -v sshd) && cp /box/sshd_config /tmp/c && echo 'PerSourcePenalties no' >> /tmp/c && if ! $S -t -f /tmp/c 2>/dev/null; then cp /box/sshd_config /tmp/c; fi && exec $S -D -e -f /tmp/c"})
+	}
 	return NGINX(ctx, image, config, ports)
 }
 
@@ -116,6 +134,11 @@ func start(ctx context.Context, image string, files map[string]string, ports []i
 	if err := errors.Join(os.Chmod(dir, 0o755), WriteCerts(dir, rules.CertKinds)); err != nil {
 		return nil, err
 	}
+	if files["sshd_config"] != "" {
+		if err := writeHostKeys(filepath.Join(dir, "ssh")); err != nil {
+			return nil, err
+		}
+	}
 	for name, text := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
 			return nil, err
@@ -127,7 +150,10 @@ func start(ctx context.Context, image string, files map[string]string, ports []i
 	args := []string{"run", "-d", "--name", s.id, "--label", "curvefew=box",
 		"--read-only", "--tmpfs", "/tmp:size=16m,mode=1777", "--tmpfs", "/var/cache/nginx:size=16m,mode=1777", "--tmpfs", "/run:size=1m,mode=1777",
 		"--user", "65534:65534", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--memory", "256m", "--cpus", "2", "--pids-limit", "64", "-v", dir + ":/box:ro"}
+		"--memory", "256m", "--cpus", "2", "--pids-limit", "256", "-v", dir + ":/box:ro"}
+	if files["Caddyfile"] != "" {
+		args = append(args, "--tmpfs", "/exec:size=96m,mode=1777,exec")
+	}
 	for _, p := range ports {
 		args = append(args, "-p", "127.0.0.1::"+strconv.Itoa(p))
 	}
@@ -153,6 +179,23 @@ func start(ctx context.Context, image string, files map[string]string, ports []i
 		return nil, err
 	}
 	return s, nil
+}
+
+// writeHostKeys makes one throwaway key of each type.
+func writeHostKeys(dir string) error {
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return err
+	}
+	for name, kind := range map[string]string{"rsa": rules.CertRSA3072, "ecdsa": rules.CertP256, "ed25519": "ed25519"} {
+		b, err := certs.SSHKey(kind)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, name), b, 0o644)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Server) why(image string) error {

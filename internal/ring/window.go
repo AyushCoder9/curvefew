@@ -128,6 +128,7 @@ type Count struct {
 	Passed     int            `json:"passed"`
 	Failed     int            `json:"failed"`
 	FailShapes map[string]int `json:"failedShapes"`
+	PassShapes map[string]int `json:"passedShapes"`
 	Bet        float64        `json:"bet"`
 }
 
@@ -145,7 +146,7 @@ type Window struct {
 
 // Run opens a window and closes it when the time is up, when too many clients fail, or when ctx ends.
 func (c Control) Run(ctx context.Context, w Window) (count Count, err error) {
-	count = Count{Opened: time.Now(), FailShapes: map[string]int{}}
+	count = Count{Opened: time.Now(), FailShapes: map[string]int{}, PassShapes: map[string]int{}}
 	live, stop := context.WithCancel(ctx)
 	defer stop()
 	conn, err := c.dial(live)
@@ -202,7 +203,7 @@ func (c Control) Run(ctx context.Context, w Window) (count Count, err error) {
 			return
 		}
 		now := count
-		now.Bet, now.FailShapes = w.Bet.Worth(), nil
+		now.Bet, now.FailShapes, now.PassShapes = w.Bet.Worth(), nil, nil
 		go func() {
 			defer following.Store(false)
 			if w.Follow(live, now, false) {
@@ -269,6 +270,7 @@ func (c Control) Run(ctx context.Context, w Window) (count Count, err error) {
 					count.FailShapes[e.Shape]++
 				} else {
 					count.Passed++
+					count.PassShapes[e.Shape]++
 					mark(e.Who, StatePassed)
 				}
 				enough := w.Bet.Add(bad)

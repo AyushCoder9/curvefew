@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
@@ -13,6 +14,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"encoding/pem"
 	"fmt"
 	"math/big"
@@ -73,6 +75,43 @@ func Make(kind string) (*Pair, error) {
 	}
 	made[kind] = p
 	return p, nil
+}
+
+// SSHKey returns a throwaway host key in a form OpenSSH reads.
+func SSHKey(kind string) ([]byte, error) {
+	if kind != "ed25519" {
+		p, err := Make(kind)
+		if err != nil {
+			return nil, err
+		}
+		switch k := p.TLS.PrivateKey.(type) {
+		case *rsa.PrivateKey:
+			return pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)}), nil
+		case *ecdsa.PrivateKey:
+			b, err := x509.MarshalECPrivateKey(k)
+			return pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: b}), err
+		}
+		return nil, fmt.Errorf("SSH has no host keys of type %q", kind)
+	}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	// OpenSSH's own format (PROTOCOL.key), without a passphrase.
+	text := func(parts ...[]byte) (out []byte) {
+		for _, p := range parts {
+			out = append(binary.BigEndian.AppendUint32(out, uint32(len(p))), p...)
+		}
+		return out
+	}
+	kindName := []byte("ssh-ed25519")
+	private := append([]byte{1, 2, 3, 4, 1, 2, 3, 4}, text(kindName, pub, key, nil)...) // the first number twice, as a check
+	for i := byte(1); len(private)%8 != 0; i++ {
+		private = append(private, i)
+	}
+	b := append([]byte("openssh-key-v1\x00"), text([]byte("none"), []byte("none"), nil)...)
+	b = append(append(b, 0, 0, 0, 1), text(text(kindName, pub), private)...)
+	return pem.EncodeToMemory(&pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: b}), nil
 }
 
 func newKey(kind string) (crypto.Signer, error) {

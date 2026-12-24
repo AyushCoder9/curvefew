@@ -21,6 +21,7 @@ import (
 	"github.com/AyushCoder9/curvefew/internal/hello"
 	"github.com/AyushCoder9/curvefew/internal/names"
 	"github.com/AyushCoder9/curvefew/internal/report"
+	"github.com/AyushCoder9/curvefew/internal/ssh"
 )
 
 // Limits keep a flood of made-up clients from filling the disk.
@@ -39,7 +40,8 @@ type Client struct {
 	Last     string       `json:"last,omitempty"`
 	Days     []string     `json:"days,omitempty"`
 	Partial  bool         `json:"partial,omitempty"` // rebuilt from a log line, so some details are assumed
-	Shape    *hello.Shape `json:"shape"`
+	Shape    *hello.Shape `json:"shape,omitempty"`
+	SSH      *ssh.Shape   `json:"ssh,omitempty"`    // set instead of Shape for an SSH client
 	Sent     [2]int       `json:"sent,omitzero"`    // how much of Seen and Finished the dashboard already has
 	Sending  [2]int       `json:"sending,omitzero"` // the same, once the pending batch has arrived
 }
@@ -57,17 +59,25 @@ type File struct {
 // New returns an empty recording.
 func New() *File { return &File{Version: 1, index: map[string]*Client{}} }
 
-// Add counts one connection.
+// Add counts one TLS connection.
 func (f *File) Add(s *hello.Shape, who string, finished, partial bool, when time.Time) {
-	id := s.ID()
-	key := id + "|" + who
+	f.add(Client{ID: s.ID(), Who: who, Shape: s, Partial: partial}, finished, when)
+}
+
+// AddSSH counts one SSH connection.
+func (f *File) AddSSH(s *ssh.Shape, finished bool, when time.Time) {
+	f.add(Client{ID: s.ID(), SSH: s}, finished, when)
+}
+
+func (f *File) add(n Client, finished bool, when time.Time) {
+	key := n.ID + "|" + n.Who
 	c := f.index[key]
 	if c == nil {
 		if len(f.Clients) >= MaxShapes {
 			f.Overflow++
 			return
 		}
-		c = &Client{ID: id, Who: who, Shape: s, Partial: partial}
+		c = &n
 		f.index[key] = c
 		f.Clients = append(f.Clients, c)
 	}
@@ -88,6 +98,22 @@ func (f *File) Add(s *hello.Shape, who string, finished, partial bool, when time
 	}
 }
 
+// ReportSSH turns the recording into SSH clients to rehearse, like Report.
+func (f *File) ReportSSH(everyone bool) (use []report.SSHClient, skipped int) {
+	for _, c := range f.Clients {
+		if c.SSH == nil {
+			continue
+		}
+		if c.Finished == 0 && !everyone {
+			skipped++
+			continue
+		}
+		family, _, _ := strings.Cut(c.SSH.Name(), " ")
+		use = append(use, report.SSHClient{Program: ssh.Program{Name: c.SSH.Name(), Family: family, Shape: c.SSH}, Count: max(c.Finished, c.Seen)})
+	}
+	return use, skipped
+}
+
 // Read loads a recording.
 func Read(r io.Reader) (*File, error) {
 	f := New()
@@ -98,7 +124,7 @@ func Read(r io.Reader) (*File, error) {
 		return nil, fmt.Errorf("recording version %d is newer than this program understands", f.Version)
 	}
 	for _, c := range f.Clients {
-		if c == nil || c.Shape == nil {
+		if c == nil || c.Shape == nil && c.SSH == nil {
 			return nil, errors.New("the recording has a client without abilities")
 		}
 		f.index[c.ID+"|"+c.Who] = c
@@ -152,6 +178,9 @@ func Scramble(key []byte, label string) string {
 func (f *File) Report(partners map[string]string, everyone bool) (use []report.Client, skipped int) {
 	name := Namer()
 	for _, c := range f.Clients {
+		if c.Shape == nil {
+			continue
+		}
 		if c.Finished == 0 && !everyone {
 			skipped++
 			continue
@@ -179,6 +208,9 @@ func Namer() func(*Client) (name, family string) {
 		logged[a] = append(logged[a], c)
 	}
 	return func(c *Client) (string, string) {
+		if c.SSH != nil {
+			return c.SSH.Name(), "SSH"
+		}
 		same := lab[c.ID]
 		if c.Partial {
 			same = logged[abilities(c.Shape)]
